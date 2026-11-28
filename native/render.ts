@@ -862,18 +862,24 @@ const pf = { x: 0, y: 0, w: 0, h: 0 };
 export function setPlayfield(x: number, y: number, w: number, h: number): void { pf.x = x; pf.y = y; pf.w = w; pf.h = h; }
 
 const ray = new Raycaster();
+const pickNdc = new Vector2();
+const pickMeshes: Mesh<Material[]>[] = [];
+const projectV = new Vector3();
 /** The exposed-or-not tile under a window point, or null (a tile animating off the board blocks without counting). */
 export function pick(x: number, y: number): number | null {
   const f = frame();
   if (!active || f.width <= 0 || f.height <= 0) return null;
   if (x < pf.x || y < pf.y || x > pf.x + pf.w || y > pf.y + pf.h) return null;
   camera.updateMatrixWorld();
-  ray.setFromCamera(new Vector2((x / f.width) * 2 - 1, -(y / f.height) * 2 + 1), camera);
-  const meshes = [...tileViews.values()].filter((v) => v.mesh.visible).map((v) => v.mesh);
-  const hits = ray.intersectObjects(meshes, false);
+  pickNdc.set((x / f.width) * 2 - 1, -(y / f.height) * 2 + 1);
+  ray.setFromCamera(pickNdc, camera);
+  pickMeshes.length = 0;
+  for (const v of tileViews.values()) if (v.mesh.visible) pickMeshes.push(v.mesh);
+  const hits = ray.intersectObjects(pickMeshes, false);
   if (!hits.length) return null;
-  const hit = [...tileViews.values()].find((v) => v.mesh === hits[0]!.object);
-  return hit && !hit.removed ? hit.id : null;
+  const obj = hits[0]!.object;
+  for (const v of tileViews.values()) if (v.mesh === obj) return v.removed ? null : v.id;
+  return null;
 }
 
 /** A tile's top centre in window pixels (render3d.js tileScreenPos), or null when it is not shown. */
@@ -881,12 +887,11 @@ export function tileScreenPos(id: number): { x: number; y: number } | null {
   const view = tileViews.get(id);
   const f = frame();
   if (!view || !view.mesh.visible || !active || f.width <= 0) return null;
-  const v = new Vector3();
   camera.updateMatrixWorld();
-  view.mesh.getWorldPosition(v);
-  v.y += TILE_H;
-  v.project(camera);
-  return { x: (v.x + 1) / 2 * f.width, y: (1 - v.y) / 2 * f.height };
+  view.mesh.getWorldPosition(projectV);
+  projectV.y += TILE_H;
+  projectV.project(camera);
+  return { x: (projectV.x + 1) / 2 * f.width, y: (1 - projectV.y) / 2 * f.height };
 }
 
 /** A shown tile's top-face rectangle in window pixels (its accessibility target), or null. */
@@ -896,7 +901,7 @@ export function tileRect(id: number): { x: number; y: number; width: number; hei
   if (!view || !view.mesh.visible || view.removed || !active || f.width <= 0) return null;
   camera.updateMatrixWorld();
   const p = view.mesh.position;
-  const v = new Vector3();
+  const v = projectV;
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const [dx, dz] of [[-0.46, -0.6], [0.46, -0.6], [-0.46, 0.6], [0.46, 0.6]] as const) {
     v.set(p.x + dx, p.y + TILE_H / 2, p.z + dz).project(camera);

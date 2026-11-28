@@ -53,8 +53,6 @@ export function loadSfx(): void {
   for (const n of new Set(Object.values(SAMPLE_FILES))) {
     loadClip(`sfx/${n}.opus`).then((c) => { clips.set(n, c); }, (e: unknown) => { console.warn(`sfx ${n}: ${String(e)}`); });
   }
-  renderAmbience().then((c) => { ambClip = c; }, (e: unknown) => console.warn(`audio: ${String(e)}`));
-  for (const f of PLUCK_FREQS) renderPluck(f).then((c) => { pluckClips.set(f, c); }, (e: unknown) => console.warn(`audio: ${String(e)}`));
 }
 /** Pause and a hidden window: the stems quiet (audio.js suspend / resume). */
 export function setSuspended(on: boolean): void { suspended = on; }
@@ -127,7 +125,18 @@ function pluck(freq: number, gain: number, fifth: boolean): void {
 }
 
 /** Each frame, once the mixer runs: the stems, the swell and the plucks. */
+let __bedsStarted = false;
+function startBeds(): void {
+  if (__bedsStarted) return;
+  __bedsStarted = true;
+  void (async () => {
+    renderAmbience().then((c) => { ambClip = c; }, (e: unknown) => console.warn(`audio: ${String(e)}`));
+    for (const f of PLUCK_FREQS) renderPluck(f).then((c) => { pluckClips.set(f, c); }, (e: unknown) => console.warn(`audio: ${String(e)}`));
+  })();
+}
+
 export function update(): void {
+  startBeds();
   if (context.state !== "running" || !ambClip) return;
   if (!ambVoice) {
     try { ambVoice = playClip(ambClip, { bus: "music", gain: 0, loop: true }); } catch { ambVoice = null; }
