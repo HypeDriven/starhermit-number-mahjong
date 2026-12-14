@@ -1,11 +1,14 @@
 # Development files the engine leaves out of the package (besides its default
 # rules: dot-names, node_modules/, package.json, tsconfig.json, …).
 tests/
+out/
 tools/
 server.js
 spec.md
 README.md
 knownissues.md
+todo.md
+publication.json
 LICENSE.md
 coverart.png
 favicon.svg

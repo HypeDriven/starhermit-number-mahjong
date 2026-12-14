@@ -2,7 +2,7 @@
 // here with the shapes this client reads: the deterministic rules engine
 // (js/rules/engine.js: boards, exposure, legal pairs, commands, scoring,
 // terminal states, serialization), the versioned content (js/rules/content.js:
-// layouts, the solvable board generator, 44 journey stages, the Daily, four
+// layouts, the solvable board generator, 44 journey stages, the Daily, five
 // Practice presets, six challenges, five lessons, five themes), the replay
 // envelopes (js/rules/replay.js), the seeded streams (js/rules/rng.js) and the
 // game's data (js/store.js: progress and its merge, the game's options, the
@@ -15,14 +15,14 @@ import * as StoreJs from "../js/store.js";
 
 export type Rule = "sum" | "match" | "diff";
 export interface Ruleset {
-  rule: Rule; target?: number; diff?: number; dynamic?: boolean; sideLock?: boolean;
-  valueMin?: number; valueMax?: number; targetMin?: number; targetMax?: number;
+  rule: Rule; target?: number; diff?: number; dynamic?: boolean; sideLock?: boolean; linePairs?: boolean; fallingRows?: boolean;
+  valueMin?: number; valueMax?: number; targetMin?: number; targetMax?: number; speedBonus?: boolean; wildNumbers?: boolean;
 }
 export interface Tile { id: number; value: number; stack: number; level: number }
 export interface Cell { x: number; y: number }
-export interface Tools { hints: number; reshuffles: number; undo: boolean }
+export interface Tools { hints: number; reshuffles: number; undo: boolean; lifts?: number; copyRows?: number }
 export interface Limits { moves: number | null; timeMs: number | null }
-export interface ScoreParts { pairs: number; speed: number; chain: number; clear: number; time: number }
+export interface ScoreParts { pairs: number; speed: number; chain: number; clear: number; time: number; rows?: number; reach?: number }
 export interface State {
   contentId: string; seed: string | number; ruleset: Ruleset; layout: { cells: Cell[] };
   stacks: number[][]; tiles: Record<number, Tile>; selected: number | null; hintedPair: [number, number] | null;
@@ -32,7 +32,8 @@ export interface State {
   status: "active" | "won" | "lost"; reason: string | null; history: string[];
 }
 export interface RulesEvent {
-  type: "select" | "deselect" | "invalid" | "pair" | "hint" | "reshuffle" | "undo" | "terminal" | "rejected";
+  type: "select" | "deselect" | "invalid" | "pair" | "hint" | "reshuffle" | "lift" | "copy-rows" | "undo" | "terminal" | "rejected";
+  count?: number;
   tile?: number; tileA?: number; tileB?: number; reason?: string; values?: [number, number]; gained?: number; chain?: number;
 }
 export interface Command { type: string; tileId?: number; tileA?: number; tileB?: number; id?: string; atMs?: number }
@@ -52,6 +53,7 @@ export interface Score extends ScoreParts { total: number }
 export interface Replay { [k: string]: unknown }
 
 interface EngineApi {
+  WILD_NUMBER: number;
   REJECT: Record<string, string>;
   TERMINAL: Record<string, string>;
   createGame(content: Content, board: Board): State;
@@ -60,6 +62,7 @@ interface EngineApi {
   remainingTiles(state: State): number;
   isExposed(state: State, tileId: number): boolean;
   exposedTiles(state: State): number[];
+  liftableTiles(state: State): number[];
   legalPairs(state: State): [number, number][];
   score(state: State): Score;
   serialize(state: State): string;
@@ -68,8 +71,12 @@ interface EngineApi {
 interface ContentApi {
   JOURNEY: Content[]; LESSONS: Content[]; CHALLENGES: Content[]; PRACTICE: Record<string, unknown>;
   THEMES: Record<string, Theme>; DAILY_EXCLUDED: Set<string>;
-  dailyContent(iso: string, dayIndex: number): Content;
-  practiceContent(difficulty: string, salt: string): Content;
+  dailyMonth(todayISO: string, offset: number, history: Progress["dailyHistory"]): {
+    start: string; days: { iso: string; available: boolean; completed: boolean }[]; completed: number; trophy: boolean;
+  };
+  dailyContentForDate(iso: string, todayISO: string): Content;
+  practiceContent(difficulty: string, salt: string, speedBonus?: boolean): Content;
+  practiceContentFromId(id: string, speedBonus?: boolean): Content | null;
   challengeContent(id: string): Content;
   lessonContent(id: string): Content;
   prepareContent(content: Content): { content: Content; board: Board };

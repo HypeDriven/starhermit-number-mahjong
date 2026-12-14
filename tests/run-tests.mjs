@@ -5,7 +5,7 @@
 
 import { makeStream, hashString } from '../js/rules/rng.js';
 import * as E from '../js/rules/engine.js';
-import { JOURNEY, LESSONS, CHALLENGES, PRACTICE, dailyContent, practiceContent, challengeContent, lessonContent, prepareContent, generateBoard, LAYOUTS, CONTENT_VERSION } from '../js/rules/content.js';
+import { JOURNEY, LESSONS, CHALLENGES, PRACTICE, dailyContent, dailyContentForDate, dailyMonth, practiceContent, practiceContentFromId, challengeContent, lessonContent, prepareContent, generateBoard, LAYOUTS, CONTENT_VERSION } from '../js/rules/content.js';
 import { validateContent, findSolutionPath } from '../js/rules/validate.js';
 import { openReplay, recordCommand, closeReplay, verifyReplay } from '../js/rules/replay.js';
 
@@ -49,6 +49,131 @@ section('rng determinism');
   const f1 = makeStream('base').fork('tag');
   const f2 = makeStream('base').fork('tag');
   ok(f1.next() === f2.next(), 'fork is deterministic');
+}
+
+section('falling line pairs');
+{
+  const preset = practiceContent('falling', 'test', false);
+  const cells = Array.from({ length: 9 }, (_, i) => ({ x: i % 3, y: Math.floor(i / 3) }));
+  const state = E.createGame(preset, fixedBoard(cells, [2, 0, 8, 4, 0, 6, 3, 0, 7].map(n => n ? [n] : [])));
+  const { state: opened, events } = E.applyCommand(state, { type: 'pair', tileA: 2, tileB: 3, atMs: 0 });
+  ok(opened.stacks[3][0] === 0 && opened.stacks[5][0] === 1, 'cleared middle row drops the upper row, preserving gaps');
+  ok(!opened.stacks[0].length && opened.stacks[6][0] === 4, 'rows below the gap stay put');
+  ok(opened.tiles[0].stack === 3 && opened.tiles[1].stack === 5, 'moved tiles point to their new cells');
+  ok(events[0].gained === 112 && E.score(opened).rows === 10 && E.score(opened).reach === 2 && E.score(opened).total === 112, 'clear and distance bonuses add to the event and result');
+  const restored = E.applyCommand(E.deserialize(E.serialize(opened)), { type: 'undo' }).state;
+  ok(restored.tiles[0].stack === 0 && E.score(restored).total === 0, 'save and undo restore old positions and score');
+  const twoRows = E.createGame(preset, fixedBoard(cells, [3, 0, 7, 4, 0, 0, 6, 0, 0].map(n => n ? [n] : [])));
+  const double = E.applyCommand(twoRows, { type: 'pair', tileA: 2, tileB: 3, atMs: 0 }).state;
+  ok(double.stacks[6][0] === 0 && double.stacks[8][0] === 1 && E.score(double).rows === 20, 'a pair can clear two rows and drop both at once');
+  ok(!practiceContentFromId('practice-line-legacy').ruleset.fallingRows, 'existing Line Pairs saves retain their original rules');
+  ok(Array.from({ length: 32 }, (_, seed) => validateContent(practiceContent('falling', String(seed))).ok).every(Boolean),
+    '32 generated falling boards have a complete solution under live rules');
+}
+
+section('lift a buried tile');
+{
+  const preset = practiceContent('lift', 'stack');
+  const board = fixedBoard([{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0 }], [[2, 3], [8], [7]]);
+  const opening = E.createGame(preset, board);
+  const lift = { type: 'lift', tileId: 0, atMs: 0 };
+  ok(E.liftableTiles(opening).join() === '0', 'only covered tiles in a reachable stack are offered');
+  const replay = openReplay(preset, board);
+  const { state, events } = E.applyCommand(opening, lift);
+  recordCommand(replay, lift, state);
+  ok(events[0]?.type === 'lift' && E.isExposed(state, 0) && !E.isExposed(state, 1), 'chosen tile rises to the top and covers the old top');
+  ok(state.stacks[0].join() === '1,0' && state.tiles[0].level === 1 && state.tiles[1].level === 0, 'stack order and tile height agree');
+  ok(state.tools.lifts === 0 && !E.validateCommand(state, { type: 'lift', tileId: 1 }).ok, 'one tool charge is spent');
+  ok(E.legalPairs(state).some(([a, b]) => [a, b].includes(0) && [a, b].includes(2)), 'the lifted tile can match another exposed tile');
+  const restored = E.applyCommand(E.deserialize(E.serialize(state)), { type: 'undo' }).state;
+  ok(restored.tools.lifts === 1 && restored.stacks[0].join() === '0,1', 'undo restores the stack and the charge across save and load');
+  ok(verifyReplay(closeReplay(replay, state, E.score(state), 'lift-test'), preset, board).ok, 'replay re-executes the lift');
+  const lockedContent = { ...preset, ruleset: { ...preset.ruleset, sideLock: true } };
+  const lockedBoard = fixedBoard([{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0 }], [[2, 3], [4, 6], [8, 7]]);
+  const locked = E.createGame(lockedContent, lockedBoard);
+  ok(!E.liftableTiles(locked).includes(2), 'the tool does not offer buried tiles beneath a side-locked top');
+}
+
+section('copy remaining numbers into new rows');
+{
+  const content = practiceContent('falling', 'stuck');
+  const cells = LAYOUTS.grid16();
+  const values = [4, 1, 0, 0, 0, 2, 0, 7, 0, 0, 9, 8, 0, 0, 6, 3];
+  const board = fixedBoard(cells, values.map(n => n ? [n] : []));
+  const stuck = E.createGame(content, board);
+  const command = { type: 'copy-rows', atMs: 0 };
+  ok(E.legalPairs(stuck).length === 0, 'the fixture is stuck before copying');
+  const copy = E.applyCommand(stuck, command);
+  ok(copy.events[0]?.type === 'copy-rows' && copy.events[0].count === 8, 'all eight remaining tiles are copied');
+  ok(copy.state.layout.cells.length === 24 && copy.state.layout.cells[23].y === 5,
+    'two complete rows were added below the original board');
+  const added = Object.values(copy.state.tiles).slice(8).map(t => t.value).sort().join();
+  ok(added === values.filter(Boolean).sort().join() && E.remainingTiles(copy.state) === 16,
+    'copies preserve the value multiset and original tiles');
+  ok(E.legalPairs(copy.state).length > 0 && copy.state.tools.copyRows === 0 && E.score(copy.state).total === 0,
+    'the extra rows open a legal pair, consume the charge, and grant no free score');
+  const restored = E.applyCommand(E.deserialize(E.serialize(copy.state)), { type: 'undo' }).state;
+  ok(restored.layout.cells.length === 16 && E.remainingTiles(restored) === 8 && restored.tools.copyRows === 1,
+    'undo after a save restores board dimensions, tiles and the charge');
+  const replay = openReplay(content, board);
+  recordCommand(replay, command, copy.state);
+  ok(verifyReplay(closeReplay(replay, copy.state, E.score(copy.state), 'copy-test'), content, board).ok,
+    'replay deterministically reproduces the rows');
+  const playable = prepareContent(practiceContent('falling', 'available'));
+  ok(!E.validateCommand(E.createGame(playable.content, playable.board), command).ok,
+    'copying is unavailable while a normal pair can still be played');
+}
+
+section('wild numbers');
+{
+  const cells = [{ x: 0, y: 0 }, { x: 1, y: 0 }];
+  const board = fixedBoard(cells, [[E.WILD_NUMBER], [8]]);
+  for (const ruleset of [{ rule: 'sum', target: 10 }, { rule: 'match' }, { rule: 'diff', diff: 3 }]) {
+    const state = E.createGame(sumContent({ ruleset: { ...ruleset, wildNumbers: true } }), board);
+    ok(E.applyCommand(state, { type: 'pair', tileA: 0, tileB: 1, atMs: 0 }).state.status === 'won',
+      `an exposed wild partners an otherwise incompatible number under ${ruleset.rule}`);
+    ok(!E.pairSatisfies(state, E.WILD_NUMBER, E.WILD_NUMBER), 'two wilds do not match each other');
+  }
+  const covered = E.createGame(practiceContent('wild', 'hidden'), fixedBoard(cells, [[E.WILD_NUMBER, 1], [8]]));
+  ok(!E.validateCommand(covered, { type: 'pair', tileA: 0, tileB: 2 }).ok, 'wilds must be exposed like ordinary tiles');
+  const wild = prepareContent(practiceContent('wild', 'shuffle'));
+  const state = E.createGame(wild.content, wild.board);
+  const shuffled = E.applyCommand(state, { type: 'reshuffle', atMs: 0 }).state;
+  ok(Object.values(shuffled.tiles).filter(tile => tile.value === E.WILD_NUMBER).length === 1,
+    'a shuffle keeps the one rare wild in the deck');
+  ok(Array.from({length:24}, (_, seed) => validateContent(practiceContent('wild', String(seed))).ok).every(Boolean),
+    '24 deterministic wild boards remain solvable');
+}
+
+// ---------------------------------------------------------------------------
+section('practice: line pairs');
+{
+  const preset = practiceContent('line', 'test');
+  const create = (cells, values) => E.createGame(preset, fixedBoard(cells, values.map(v => v ? [v] : [])));
+  const pair = (tileA, tileB) => ({ type: 'pair', tileA, tileB, atMs: 0 });
+  const row = create([{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0 }, { x: 3, y: 0 }], [4, 3, 7, 6]);
+  ok(E.validateCommand(row, pair(0, 3)).reason === E.REJECT.LINE_BLOCKED, 'occupied row gap blocks a sum');
+  ok(E.applyCommand(row, pair(0, 3)).events[0].reason === E.REJECT.LINE_BLOCKED, 'blocked attempt gives feedback');
+  const opened = E.applyCommand(row, pair(1, 2)).state;
+  ok(E.applyCommand(opened, { type: 'undo' }).state.stacks.flat().length === 4, 'undo restores the blocking tiles');
+  ok(E.applyCommand(opened, pair(0, 3)).state.status === 'won', 'cleared row gap connects across empty cells');
+  const diagonal = [{ x: 0, y: 0 }, { x: 1, y: 1 }, { x: 2, y: 2 }];
+  ok(E.legalPairs(create(diagonal, [4, 0, 6])).length === 1, 'clear diagonal connects in both directions');
+  ok(E.legalPairs(create(diagonal, [4, 5, 6])).length === 0, 'occupied diagonal blocks the sum and row wrap');
+  const column = [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 0, y: 2 }];
+  ok(E.legalPairs(create(column, [4, 5, 6])).length === 1, 'clear column connects even if row wrap is blocked');
+  const wrap = [{ x: 4, y: 0 }, { x: 0, y: 2 }, { x: 1, y: 2 }];
+  const wrapped = create(wrap, [4, 6, 6]);
+  ok(E.validateCommand(wrapped, pair(1, 0)).ok, 'row wrap connects across an empty row in either order');
+  ok(E.validateCommand(wrapped, pair(0, 2)).reason === E.REJECT.LINE_BLOCKED, 'row wrap cannot skip an occupied tile');
+  const shuffled = E.applyCommand(E.applyCommand(row, pair(1, 2)).state, { type: 'reshuffle' }).state;
+  const hint = E.applyCommand(shuffled, { type: 'hint' }).state.hintedPair;
+  ok(hint && E.validateCommand(shuffled, pair(...hint)).ok, 'hint obeys line rules after reshuffling a partial board');
+  for (let seed = 0; seed < 20; seed++) {
+    const { content, board } = prepareContent(practiceContent('line', String(seed)));
+    const state = E.deserialize(E.serialize(E.createGame(content, board)));
+    ok(findSolutionPath(state)?.length === 8, `line seed ${seed} is solvable after save and restore`);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -135,6 +260,13 @@ section('engine: hints, reshuffle, selection toggle');
   ok(r.state.tools.hints === 0 && r.state.hintsUsed === 1 && r.state.chain === 0, 'hint consumed, chain reset');
   const hp = r.state.hintedPair;
   ok(E.legalPairs(r.state).some(p => p[0] === hp[0] && p[1] === hp[1]), 'hinted pair is actually legal');
+  const selectedHint = E.applyCommand(r.state, { type: 'select', tileId: hp[0], atMs: 1 }).state;
+  ok(selectedHint.hintedPair?.[1] === hp[1], 'selecting the first hinted tile keeps its partner visible');
+  const matchedHint = E.applyCommand(selectedHint, { type: 'pair', tileA: hp[0], tileB: hp[1], atMs: 2 }).state;
+  ok(matchedHint.hintedPair === null && matchedHint.pairsCleared === 1, 'the hint disappears once the pair clears');
+  const otherTile = E.exposedTiles(r.state).find(id => !hp.includes(id));
+  ok(E.applyCommand(r.state, { type: 'select', tileId: otherTile, atMs: 1 }).state.hintedPair === null,
+    'starting a different pair clears the hint');
   r = E.applyCommand(r.state, { type: 'hint', atMs: 1 });
   ok(r.events[0].type === 'rejected' && r.events[0].reason === E.REJECT.NO_HINTS, 'out-of-hints rejected');
 
@@ -145,6 +277,25 @@ section('engine: hints, reshuffle, selection toggle');
 }
 
 // ---------------------------------------------------------------------------
+section('engine: practice without a clock or speed bonus');
+{
+  const standard = practiceContent('easy', 'same-board');
+  const relaxed = practiceContentFromId(standard.id, false);
+  const restored = practiceContentFromId(relaxed.id);
+  ok(standard.seed === relaxed.seed && standard.id !== relaxed.id, 'the toggle preserves the board and identifies the scoring variant');
+  ok(restored.ruleset.speedBonus === false && restored.limits.timeMs === null, 'a restored relaxed round keeps time and speed bonuses off');
+  const board = fixedBoard([{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0 }, { x: 3, y: 0 }], [[4], [6], [3], [7]]);
+  function scoreTwoPairs(content) {
+    let state = E.deserialize(E.serialize(E.createGame(content, board)));
+    state = E.applyCommand(state, { type: 'pair', tileA: 0, tileB: 1, atMs: 1000 }).state;
+    state = E.applyCommand(state, { type: 'pair', tileA: 2, tileB: 3, atMs: 2000 }).state;
+    return state;
+  }
+  const timedScore = scoreTwoPairs(standard), relaxedScore = scoreTwoPairs(restored);
+  ok(timedScore.scoreParts.speed > 0 && relaxedScore.scoreParts.speed === 0, 'the same quick pairs only score speed in standard practice');
+  ok(relaxedScore.status === 'won' && relaxedScore.scoreParts.chain > 0 && relaxedScore.scoreParts.time === 0, 'relaxed scoring keeps the chain and clear bonuses');
+}
+
 section('engine: unlimited (Infinity) tools survive cloning and serialization');
 {
   const content = sumContent({ tools: { hints: Infinity, reshuffles: 1, undo: true } });
@@ -392,6 +543,26 @@ section('content validation: 60 days of dailies');
   const d1 = dailyContent('2026-08-17', Math.floor(Date.UTC(2026, 7, 17) / 86400000));
   const d2 = dailyContent('2026-08-17', Math.floor(Date.UTC(2026, 7, 17) / 86400000));
   ok(JSON.stringify(d1) === JSON.stringify(d2), 'daily content immutable for same date');
+}
+
+section('UTC daily trophies');
+{
+  const today = '2028-02-19';
+  const month = dailyMonth(today, 0, {});
+  ok(month.days.length === 29 && month.days.at(-1).iso === '2028-02-29', 'leap month includes every UTC date');
+  ok(month.days.filter(day => day.available).length === 19, 'future boards stay locked');
+  const recorded = Object.fromEntries(month.days.map(day => [day.iso, { score: 2000, completed: true }]));
+  ok(!dailyMonth(today, 0, recorded).trophy, 'future records do not grant an early trophy');
+  recorded['2028-02-29'].completed = false;
+  ok(!dailyMonth('2028-03-01', -1, recorded).trophy, 'a high score without a win is not a completed board');
+  recorded['2028-02-29'].completed = true;
+  const archive = dailyMonth('2028-03-01', -1, recorded);
+  ok(archive.completed === 29 && archive.trophy, 'all archived wins earn exactly one monthly trophy');
+  ok(dailyMonth('2028-01-10', -1, {}).start === '2027-12-01', 'archive navigation crosses year boundaries');
+  const original = dailyContentForDate(today, today);
+  const archived = dailyContentForDate(today, '2028-03-01');
+  ok(original.ranked && !archived.ranked, 'only today is ranked');
+  ok(JSON.stringify({ ...original, ranked: false }) === JSON.stringify(archived), 'archive reuses the exact daily seed, rules and layout');
 }
 
 // ---------------------------------------------------------------------------

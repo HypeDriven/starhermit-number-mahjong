@@ -40,9 +40,9 @@ import * as render from "./render.ts";
 import { token } from "./style.ts";
 import {
   DIFFICULTY, app, back, begin, cachedResume, chooseTile, contentName, copyInvite, effectiveTimeLimit, eraseAll, fmtMs,
-  goNext, hint, hudRects, keyText, later, leaderboardLine, leaveRound, lessonAdvance, msUntilNextDaily, nextStage, open, openChallenge, openDaily,
-  openHelp, openPractice, openSettings, openStage, pauseRound, play, resetTutorials, restartRound, resumeRound, resumeSavedRound, reshuffle, sfx,
-  signIn, startLesson, timerRemaining, toTitle, todayDailyInfo, undo,
+  goNext, hint, hudRects, keyText, later, leaderboardLine, leaveRound, lessonAdvance, msUntilNextDaily, nextStage, open, openChallenge, openDaily, openDailyCalendar,
+  openHelp, openLift, openPractice, openSettings, openStage, pauseRound, play, resetTutorials, restartRound, resumeRound, resumeSavedRound, reshuffle, sfx, liftTile, copyRows,
+  setPracticeSpeedBonus, shiftDailyMonth, signIn, startLesson, tileValue, timerRemaining, toTitle, todayDailyInfo, undo,
 } from "./main.ts";
 
 // ------------------------------------------------------------------ layout and helpers
@@ -189,7 +189,7 @@ export function drawScreens(): void {
 const lastSize = new Map<string, number>();
 const BUILDERS: Record<string, (w: number, L: Layout) => void> = {
   title: titleScreen, journey: journeyScreen, modesetup: setupScreen, practice: practiceScreen, challenge: challengeScreen, learn: learnScreen,
-  results: resultsScreen, settings: settingsScreen, help: helpScreen, scores: scoresScreen,
+  "daily-month": dailyMonthScreen, results: resultsScreen, settings: settingsScreen, help: helpScreen, scores: scoresScreen, lift: liftScreen,
 };
 /** #screen-root .screen: a centred column at most 980 wide, 20 px in, scrolling when taller. */
 function page(key: string, L: Layout): void {
@@ -322,6 +322,8 @@ function setupScreen(w: number): void {
   if (c.tools.hints === Infinity) assists.push(T("unlimited hints"));
   else if (c.tools.hints > 0) assists.push(c.tools.hints > 1 ? T("{n} hints", { n: c.tools.hints }) : T("1 hint"));
   if (c.tools.reshuffles > 0) assists.push(c.tools.reshuffles > 1 ? T("{n} reshuffles", { n: c.tools.reshuffles }) : T("1 reshuffle"));
+  if (c.tools.lifts) assists.push(`${T("Lift tile")} ×${c.tools.lifts}`);
+  if (c.tools.copyRows) assists.push(`${T("Add rows")} ×${c.tools.copyRows}`);
   if (c.tools.undo) assists.push(T("undo"));
   if (!assists.length) assists.push(T("no assists"));
   const cw = Math.min(520, w);
@@ -329,30 +331,75 @@ function setupScreen(w: number): void {
   ui.style(__l10nStyle("card"), __l10nStyle({ width: cw })).id("rules-card").column(T("Rules"), () => {
     heading("h3", T("Rules"), iw);
     para(C.describeRule(c.ruleset), iw, "card-p", "rule-text");
+    if (c.ruleset.linePairs) para(T("Pair along a clear row, column, or diagonal. You can also pair the last tile of a row with the first tile of the next occupied row."), iw, "card-p");
+    if (c.ruleset.fallingRows) para(T("Clear a row to drop the rows above it. Cleared rows and longer pairs score extra."), iw, "card-p");
+    if (c.tools.copyRows) para(T("When no pair remains, copy the remaining tiles into new rows."), iw, "card-p");
+    if (c.ruleset.wildNumbers) para(T("The wild tile pairs with any exposed number."), iw, "card-p");
     if (c.ruleset.sideLock) para(stripTags(T("Tiles pressed on <strong>both</strong> sides by neighbours are locked until one side opens.")), iw, "card-p");
     if ((c.layers?.max ?? 1) > 1) para(T("Tiles may be stacked; only the top tile of each stack is exposed."), iw, "card-p");
-    para(T("Board: {pairs} pairs · par {score} pts · about {time}", { pairs: c.pairs, score: c.par.score, time: fmtMs(c.par.timeMs) }), iw, "card-meta");
+    para(c.ruleset.speedBonus === false ? T("{n} pairs", { n: c.pairs })
+      : T("Board: {pairs} pairs · par {score} pts · about {time}", { pairs: c.pairs, score: c.par.score, time: fmtMs(c.par.timeMs) }), iw, "card-meta");
     para(T("Assists: {list}", { list: assists.join(", ") }), iw, "card-meta");
     if (app.setupBlurb) para(T(app.setupBlurb), iw, "card-p");
     para(`${T("Seed")} ${String(c.seed)} · ${T("content v{n}", { n: c.contentVersion })}`, iw, "card-meta", "seed-line");
   }, { width: cw, spacing: 6 });
+  if (c.kind === "practice") {
+    const enabled = c.ruleset.speedBonus !== false;
+    checkboxRow("practice-speed-bonus", T("Speed bonus"), enabled, w, () => setPracticeSpeedBonus(!enabled));
+  }
   const list: Btn[] = [{ id: "btn-begin", cls: "menu-primary", text: T("Start round"), act: begin }];
   menuStack("setup-start", list, w);
   if (c.kind === "daily") {
     const { iso } = todayDailyInfo();
-    ui.row("daily-next-row", () => para(T("Next daily in {time}", { time: fmtMs(msUntilNextDaily()) }) + (C.DAILY_EXCLUDED.has(iso) ? " · " + T("today is excluded from ranking") : ""), Math.min(420, w), "meta-center"), { width: w, justify: "center" });
+    if (c.date === iso) {
+      ui.row("daily-next-row", () => para(T("Next daily in {time}", { time: fmtMs(msUntilNextDaily()) }) + (C.DAILY_EXCLUDED.has(iso) ? " · " + T("today is excluded from ranking") : ""), Math.min(420, w), "meta-center"), { width: w, justify: "center" });
+    }
+    if (!app.dailyFromCalendar) menuStack("daily-trophy-entry", [{ id: "btn-daily-month", text: T("Daily trophies"), act: openDailyCalendar }], w);
   }
   menuStack("setup-back", [{ id: "btn-back", cls: "menu-btn", text: T("Back"), act: back }], w);
+}
+
+function dailyMonthScreen(w: number): void {
+  const { iso } = todayDailyInfo();
+  const month = C.dailyMonth(iso, app.dailyMonthOffset, platform.progress().dailyHistory);
+  heading("h1", T("Daily trophies"), w);
+  heading("h2", month.start.slice(0, 7), w);
+  para(`${month.completed} / ${month.days.length} · ${month.trophy ? "🏆 " : ""}${T("{won} of {total} trophies", { won: month.trophy ? 1 : 0, total: 1 })}`, w, "meta");
+  flow("daily-month-nav", [
+    { id: "daily-prev", text: T("Previous month"), act: () => shiftDailyMonth(-1) },
+    { id: "daily-next", text: T("Next month"), disabled: app.dailyMonthOffset === 0, act: () => shiftDailyMonth(1) },
+  ], w, 8);
+  const width = Math.min(w, 470), gap = 6;
+  const cols = Math.min(7, Math.max(1, Math.floor((width + gap) / (42 + gap))));
+  const dayWidth = (width - gap * (cols - 1)) / cols;
+  ui.grid("daily-boards", () => {
+    month.days.forEach(({ iso: day, available, completed }, index) => {
+      const id = `daily-${day}`;
+      if (available && !firstId) firstId = id;
+      const hit = ui.style(__l10nStyle(day === iso ? "primary" : "btn"), __l10nStyle({ width: dayWidth, padding: 0 })).id(id).button(
+        `${day}${completed ? " ✓" : ""}`, {
+          disabled: !available,
+          content: () => ui.label(`${index + 1}${completed ? " ✓" : ""}`),
+        },
+      );
+      if (hit && !fresh(0)) later(() => openDaily(day));
+    });
+  }, { columns: cols, gap, width });
+  backStack(w);
 }
 
 // ------------------------------------------------------------------ practice, challenges, learn
 function practiceScreen(w: number): void {
   heading("h1", T("Practice"), w);
   para(T("Unranked. Hints and undo are unlimited; two reshuffles per round. Nothing here affects your rating."), w);
-  const levels = ["easy", "medium", "hard", "expert"];
+  const levels = ["easy", "medium", "hard", "expert", "line", "falling", "lift", "wild"];
   const DESC: Record<string, string> = {
     easy: N("Five pairs, flat board, sum to 10. No pressure."), medium: N("Eight pairs with light stacking, sum to 12."),
     hard: N("Eleven pairs, side-locked matches."), expert: N("Fourteen pairs: shifting targets, stacks, side locks."),
+    line: N("Eight pairs. Make 10 along clear lines."),
+    falling: N("Clear a row to drop the rows above it. Cleared rows and longer pairs score extra."),
+    lift: N("Choose a buried tile to bring to the top."),
+    wild: N("The wild tile pairs with any exposed number."),
   };
   cardGrid("practice-cards", w, 230, levels.length, (i, cw) => {
     const d = levels[i]!;
@@ -362,6 +409,19 @@ function practiceScreen(w: number): void {
       button({ id: `btn-practice-${d}`, text: T("Start {level}", { level: T(DIFFICULTY[d]!) }), act: () => openPractice(d) }, cw - 34);
     }, { width: cw, spacing: 6 });
   });
+  backStack(w);
+}
+
+function liftScreen(w: number): void {
+  const st = app.state!;
+  heading("h1", T("Lift tile"), w);
+  para(T("Choose a buried tile to bring to the top."), w);
+  const choices = E.liftableTiles(st).map(id => {
+    const tile = st.tiles[id]!, cell = st.layout.cells[tile.stack]!;
+    const name = T("tile {v}, row {row} column {col}", { v: tile.value, row: cell.y + 1, col: cell.x + 1 });
+    return { id: `lift-${id}`, text: name, act: () => liftTile(id) };
+  });
+  menuStack("lift-choices", choices, w);
   backStack(w);
 }
 function challengeScreen(w: number): void {
@@ -411,17 +471,25 @@ function resultsScreen(w: number, L: Layout): void {
   const REASONS: Record<string, string> = { "no-moves": N("No Moves Remain"), "out-of-moves": N("Out of Moves"), "time-up": N("Time Is Up"), abandoned: N("Round Left") };
   const WORDS: Record<string, string> = { "no-moves": N("no moves"), "out-of-moves": N("out of moves"), "time-up": N("time up"), abandoned: N("abandoned") };
   heading("h1", won ? T("Board Cleared") : T(REASONS[st.reason ?? ""] ?? N("Round Over")), w);
-  para([contentName(r.content), won ? T("completed in {time}", { time: fmtMs(st.elapsedMs) }) : T("reason: {reason}", { reason: WORDS[st.reason ?? ""] ? T(WORDS[st.reason ?? ""]!) : String(st.reason) }),
-    st.invalidCount === 1 ? T("1 invalid attempt") : T("{n} invalid attempts", { n: st.invalidCount })].join(" · "), w, "p", "results-summary");
+  const relaxed = r.content.ruleset.speedBonus === false;
+  const outcome = won ? (relaxed ? "" : T("completed in {time}", { time: fmtMs(st.elapsedMs) }))
+    : T("reason: {reason}", { reason: WORDS[st.reason ?? ""] ? T(WORDS[st.reason ?? ""]!) : String(st.reason) });
+  para([contentName(r.content), outcome,
+    st.invalidCount === 1 ? T("1 invalid attempt") : T("{n} invalid attempts", { n: st.invalidCount })].filter(Boolean).join(" · "), w, "p", "results-summary");
+  if (r.content.kind === "daily") flow("daily-trophy-result", [{ id: "btn-daily-month", text: T("Daily trophies"), act: openDailyCalendar }], w);
   if (r.stars != null && won) ui.style(__l10nStyle("stars")).id("results-stars").label("★".repeat(r.stars) + "☆".repeat(3 - r.stars), { description: T("{n} of 3 stars", { n: r.stars }) } as ui.TextOptions);
   const b = r.breakdown;
-  const rows: [string, number][] = [[T("Pairs removed"), b.pairs], [T("Speed bonus"), b.speed], [T("Chain bonus"), b.chain], [T("Clear bonus"), b.clear], [T("Time bonus"), b.time]];
+  const rows: [string, number][] = [[T("Pairs removed"), b.pairs]];
+  if (r.content.ruleset.fallingRows) rows.push([T("Cleared rows"), b.rows ?? 0], [T("Long reach"), b.reach ?? 0]);
+  if (!relaxed) rows.push([T("Speed bonus"), b.speed]);
+  rows.push([T("Chain bonus"), b.chain], [T("Clear bonus"), b.clear]);
+  if (!relaxed) rows.push([T("Time bonus"), b.time]);
   const tableW = Math.min(w, Math.max(280, ...rows.map(([k]) => tw(k, "cell") + 110)));
   ui.id("score-table").column(T("Score breakdown"), () => {
     for (const [k, v] of rows) scoreRow(k, String(v), tableW, "row-line", "cell");
     scoreRow(T("Total"), String(b.total), tableW, "row-total", "cell-total");
   }, { width: tableW, spacing: 0 });
-  para(T("Par: {score} pts in {time}", { score: r.content.par.score, time: fmtMs(r.content.par.timeMs) })
+  if (!relaxed) para(T("Par: {score} pts in {time}", { score: r.content.par.score, time: fmtMs(r.content.par.timeMs) })
     + (r.placement >= 0 ? " · " + T("placed #{n} on the local board", { n: r.placement + 1 }) : ""), w, "meta", "results-par");
   const lb = leaderboardLine();
   if (lb) para(lb, w, "meta", "results-lb");
@@ -462,23 +530,26 @@ function settingRow(id: string, label: string, w: number, control: (cw: number) 
     control(c);
   }, { width: w, align: "center", spacing: 16 });
 }
-function checkRow(key: "board2d" | "leftHanded" | "soundCaptions" | "timingAssist", label: string, w: number): void {
-  const cur = !!platform.options[key];
+function checkboxRow(id: string, label: string, checked: boolean, w: number, toggle: () => void): void {
   // index.html .setting-row: the label (wrapping) at the start, the check box at the end
-  settingRow(`set-${key}`, label, w, () => {
-    const r = ui.id(`set-${key}`).widget(label, {
-      role: "checkbox", checked: cur, size: { width: 24, height: 24 },
+  settingRow(id, label, w, () => {
+    const r = ui.id(id).widget(label, {
+      role: "checkbox", checked, size: { width: 24, height: 24 },
       draw: (rc, st) => {
         const k = st.scale;
-        draw.box(rc.x, rc.y, rc.width, rc.height, { background: cur ? token("accent") : token("panel"), radius: 5, border: { width: 2, color: cur ? token("accent") : token("muted") } } as ui.Style);
-        if (cur) {
+        draw.box(rc.x, rc.y, rc.width, rc.height, { background: checked ? token("accent") : token("panel"), radius: 5, border: { width: 2, color: checked ? token("accent") : token("muted") } } as ui.Style);
+        if (checked) {
           draw.line(rc.x + 5 * k, rc.y + 12 * k, rc.x + 10 * k, rc.y + 17 * k, token("on-accent"), 3);
           draw.line(rc.x + 10 * k, rc.y + 17 * k, rc.x + 19 * k, rc.y + 7 * k, token("on-accent"), 3);
         }
       },
     });
-    if (r.activated && !fresh(0)) later(() => { platform.setOption(key, !cur); sfx("toggle"); });
+    if (r.activated && !fresh(0)) later(() => { toggle(); sfx("toggle"); });
   }, 24);
+}
+function checkRow(key: "board2d" | "leftHanded" | "soundCaptions" | "timingAssist", label: string, w: number): void {
+  const checked = !!platform.options[key];
+  checkboxRow(`set-${key}`, label, checked, w, () => platform.setOption(key, !checked));
 }
 function settingsScreen(w: number): void {
   const fw = Math.min(560, w);
@@ -656,6 +727,8 @@ function actionRail(L: Layout, st: State, top: number): void {
   const list: { id: string; glyph: string; label: string; count: string; act: () => void }[] = [];
   if (st.tools.hints > 0) list.push({ id: "btn-hint", glyph: "💡", label: T("Hint"), count: st.tools.hints === Infinity ? "∞" : String(st.tools.hints), act: hint });
   if (st.tools.reshuffles > 0) list.push({ id: "btn-reshuffle", glyph: "🔀", label: T("Shuffle"), count: String(st.tools.reshuffles), act: reshuffle });
+  if (E.liftableTiles(st).length) list.push({ id: "btn-lift", glyph: "↑", label: T("Lift tile"), count: String(st.tools.lifts), act: openLift });
+  if (st.tools.copyRows && !E.legalPairs(st).length) list.push({ id: "btn-copy-rows", glyph: "+", label: T("Add rows"), count: String(st.tools.copyRows), act: copyRows });
   if (st.tools.undo && st.history.length > 0) list.push({ id: "btn-undo", glyph: "↩", label: T("Undo"), count: "", act: undo });
   if (!list.length) return;
   const titles: Record<string, string> = { "btn-hint": T("Hint ({key})", { key: keyText("hint") }), "btn-reshuffle": T("Reshuffle ({key})", { key: keyText("reshuffle") }), "btn-undo": T("Undo ({key})", { key: keyText("undo") }) };
@@ -663,7 +736,7 @@ function actionRail(L: Layout, st: State, top: number): void {
   const items = left && L.narrow && !L.short ? [...list].reverse() : list;
   const buttons = (): void => {
     for (const b of items) {
-      const hit = ui.style(__l10nStyle("action-btn")).id(b.id).tooltip(titles[b.id]!).button(b.label, {
+      const hit = ui.style(__l10nStyle("action-btn")).id(b.id).tooltip(titles[b.id] ?? b.label).button(b.label, {
         disabled: !live,
         content: () => {
           ui.row(`${b.id}-face`, () => {
@@ -694,11 +767,11 @@ function actionRail(L: Layout, st: State, top: number): void {
 function playView(L: Layout): void {
   const st = app.state!;
   const f = frame();
-  const top = hudTop(L, st);
+  const top = hintControls(L, st, hudTop(L, st));
   const boardTop = L.oy + top * L.sc;
   render.setPlayfield(0, boardTop, f.width, Math.max(1, f.height - boardTop));
   if (app.board2d) board2d(L, st, top);
-  else boardTargets(st);
+  else boardTargets(L, st, boardTop);
   actionRail(L, st, top);
   if (app.countdown) {
     ui.place("countdown", { anchor: "center", y: top / 2 }, () => {
@@ -712,7 +785,7 @@ function playView(L: Layout): void {
     const pos = render.tileScreenPos(focusId);
     const t = st.tiles[focusId];
     if (pos && t) {
-      const text = String(t.value);
+      const text = String(tileValue(t.value));
       const w = tw(text, "focus-chip-text") + 20, h = 22;
       draw.box(pos.x - (w / 2) * L.sc, pos.y - h * 1.3 * L.sc, w * L.sc, h * L.sc, "focus-chip");
       draw.text(text, pos.x, pos.y - h * 1.3 * L.sc + 3 * L.sc, __l10nDrawOptions({ size: 14.4 * L.sc, weight: "700", align: "center", color: token("on-accent") }));
@@ -721,24 +794,62 @@ function playView(L: Layout): void {
   pauseSheet(L);
 }
 
-/** The 3D tiles' accessibility targets (index.html #board2d's labels): screen readers and play scripts find each top tile. */
-function boardTargets(st: State): void {
-  if (app.phase !== "active" && app.phase !== "countdown" && app.phase !== "paused") return;
-  const exposed = new Set(E.exposedTiles(st));
-  st.stacks.forEach((col, si) => {
-    const id = col[col.length - 1];
-    if (id == null) return;
-    const r = render.tileRect(id);
-    if (!r) return;
-    ui.target(tileLabel(st, id, si, exposed.has(id)), r);
+function hintControls(L: Layout, st: State, top: number): number {
+  const pair = st.hintedPair;
+  if (!pair || app.phase !== "active" || app.overlay) return top;
+  const width = Math.min(510, L.lw - 32), gap = 8;
+  const r = ui.place("hint-actions", { anchor: "top", y: top }, () => {
+    ui.row("hinted-pair", () => {
+      for (const id of pair) {
+        const tile = st.tiles[id]!;
+        const name = tileLabel(st, id, tile.stack, true);
+        button({
+          id: `hint-tile-${id}`,
+          cls: st.selected === id ? "primary" : "btn",
+          text: T("Hint: {pair}", { pair: name }),
+          act: () => chooseTile(id),
+        }, (width - gap) / 2);
+      }
+    }, { width, spacing: gap });
   });
+  hudRects.push(r);
+  return Math.max(top, (r.y + r.height - L.oy) / L.sc + 8);
+}
+
+/** Interactive targets follow the visible top faces of the 3D stacks. */
+function boardTargets(L: Layout, st: State, boardTop: number): void {
+  const live = app.phase === "active" && app.overlay === null;
+  if (!live) return;
+  const exposed = new Set(E.exposedTiles(st));
+  const tiles = st.stacks.flatMap((stack, index) => {
+    const id = stack.at(-1);
+    if (id == null) return [];
+    const rect = render.tileRect(id);
+    return rect ? [{ id, index, rect }] : [];
+  });
+  // The lower face is drawn in front where the projected rectangles overlap.
+  tiles.sort((a, b) => a.rect.y + a.rect.height - b.rect.y - b.rect.height);
+  for (const { id, index, rect } of tiles) {
+    const left = Math.max(rect.x, L.ox);
+    const top = Math.max(rect.y, boardTop);
+    const right = Math.min(rect.x + rect.width, L.ox + L.lw * L.sc);
+    const bottom = Math.min(rect.y + rect.height, L.oy + L.lh * L.sc);
+    if (right <= left || bottom <= top) continue;
+    ui.place(`tile-target-${id}`, { x: (left - L.ox) / L.sc, y: (top - L.oy) / L.sc }, () => {
+      const hit = ui.id(`tile-3d-${id}`).widget(tileLabel(st, id, index, exposed.has(id)), {
+        role: "button",
+        size: { width: (right - left) / L.sc, height: (bottom - top) / L.sc },
+      });
+      if (hit.activated && !fresh(0)) later(() => chooseTile(id));
+    });
+  }
 }
 function tileLabel(st: State, id: number, si: number, free: boolean): string {
   const t = st.tiles[id]!;
   const pos = { row: st.layout.cells[si]!.y + 1, col: st.layout.cells[si]!.x + 1 };
   const isTop = st.stacks[si]![st.stacks[si]!.length - 1] === id;
   return free
-    ? [T("tile {v}, row {row} column {col}", { v: t.value, ...pos }), isTop ? T("top of stack") : "", st.ruleset.sideLock ? T("free") : ""].filter(Boolean).join(", ")
+    ? [T("tile {v}, row {row} column {col}", { v: tileValue(t.value), ...pos }), isTop ? T("top of stack") : "", st.ruleset.sideLock ? T("free") : ""].filter(Boolean).join(", ")
     : T("covered tile, row {row} column {col}", pos);
 }
 
@@ -768,7 +879,7 @@ function board2d(L: Layout, st: State, top: number): void {
         const ink = token("tile-ink");
         draw.box(r.x, y + 2 * k, r.width, r.height, { background: ink + "59", radius: 8 });
         draw.box(r.x, y, r.width, r.height, { background: token("tile"), radius: 8, border: { width: 2, color: ink + "4d", style: locked ? "dashed" : "solid" }, opacity: alpha } as ui.Style);
-        if (isTop || free) draw.text(String(t.value), r.x + r.width / 2, y + r.height / 2 - (big ? 15 : 12) * k, __l10nDrawOptions({ size: (big ? 30.4 : 24) * k, weight: "700", align: "center", color: ink, font: __l10nFont("serif"), ...(free ? {} : { opacity: 0.28 }) } as draw.TextOptions));
+        if (isTop || free) draw.text(t.value === E.WILD_NUMBER ? "★" : String(t.value), r.x + r.width / 2, y + r.height / 2 - (big ? 15 : 12) * k, __l10nDrawOptions({ size: (big ? 30.4 : 24) * k, weight: "700", align: "center", color: ink, font: __l10nFont("serif"), ...(free ? {} : { opacity: 0.28 }) } as draw.TextOptions));
         else draw.text("·", r.x + r.width / 2, y + r.height / 2 - 12 * k, __l10nDrawOptions({ size: 24 * k, weight: "700", align: "center", color: ink + "47" }));
         if (sel) draw.strokeRoundRect(r.x - 4 * k, y - 4 * k, r.width + 8 * k, r.height + 8 * k, 10, token("accent"), 4);
         else if (hinted) { // the old dashed outline: a thin double ring (draw has no dashes)

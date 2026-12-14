@@ -28,10 +28,18 @@ frames 10
 click =Start Expert
 until 60 Start round
 frames 10
+expect 14 pairs
+click =Speed bonus
+until 60 Board:
+click =Speed bonus
+until 60 14 pairs
+save practice-clock-off
 click =Start round
-until 300 14 pairs left
-until 300 Observe
-frames 40
+until 40 14 pairs left
+key KeyH 1
+until 40 Hint:
+expect row
+expect column
 key KeyR 1
 frames 40
 key KeyC 1
@@ -41,9 +49,9 @@ key KeyP 1
 until 60 =Resume
 frames 10
 click =Restart round
-until 300 14 pairs left
-until 300 Observe
-frames 40
+until 40 14 pairs left
+key KeyH 1
+until 40 Hint:
 key KeyP 1
 until 60 =Resume
 frames 10

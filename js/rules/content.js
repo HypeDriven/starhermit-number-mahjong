@@ -5,7 +5,7 @@
 
 import { makeStream, hashString } from './rng.js';
 import { T as tr, N } from '../lang.js'; // `T` below is Infinity (unlimited tools)
-import { makePairValues, planRemovalOrder, currentTarget, legalPairs, exposedTiles, applyCommand } from './engine.js';
+import { makePairValues, planRemovalOrder, currentTarget, legalPairs, exposedTiles, applyCommand, WILD_NUMBER } from './engine.js';
 
 export const CONTENT_VERSION = 1;
 
@@ -100,6 +100,10 @@ export function generateBoard(content) {
       tiles[order[i][0]].value = va;
       tiles[order[i][1]].value = vb;
     }
+    if (content.ruleset.wildNumbers) {
+      const placement = order[vRng.int(order.length)][vRng.int(2)];
+      tiles[placement].value = WILD_NUMBER;
+    }
     const values = stacks.map(col => col.map(tid => tiles[tid].value));
     return { cells, heights, values, targetSequence: targetSeq };
   }
@@ -147,6 +151,7 @@ export function describeRule(ruleset) {
 }
 
 export function describeRuleShort(ruleset, target) {
+  if (ruleset.linePairs) return tr('Make {n} on a clear line', { n: target });
   switch (ruleset.rule) {
     case 'sum': return tr('Make {n}', { n: target });
     case 'match': return tr('Match equals');
@@ -254,6 +259,33 @@ const DAILY_THEMES = ['ivory-dusk', 'emerald-archive', 'crimson-meridian', 'fros
 // silently replaced. Keyed by UTC date (YYYY-MM-DD).
 export const DAILY_EXCLUDED = new Set();
 
+const DAY_MS = 86400000;
+
+function dailyMonthStart(dateISO, offset) {
+  const date = new Date(`${dateISO.slice(0, 7)}-01T00:00:00Z`);
+  date.setUTCMonth(date.getUTCMonth() + offset);
+  return date.toISOString().slice(0, 10);
+}
+
+export function dailyMonth(todayISO, offset, history) {
+  const start = dailyMonthStart(todayISO, offset);
+  const end = dailyMonthStart(start, 1);
+  const days = [];
+  for (let ms = Date.parse(start); ms < Date.parse(end); ms += DAY_MS) {
+    const iso = new Date(ms).toISOString().slice(0, 10);
+    const available = iso <= todayISO;
+    days.push({ iso, available, completed: available && history[iso]?.completed === true });
+  }
+  const completed = days.filter(day => day.completed).length;
+  return { start, days, completed, trophy: completed === days.length };
+}
+
+export function dailyContentForDate(dateISO, todayISO) {
+  const dayIndex = Date.parse(dateISO) / DAY_MS;
+  const content = dailyContent(dateISO, dayIndex);
+  return { ...content, ranked: content.ranked && dateISO === todayISO };
+}
+
 export function dailyContent(dateISO, utcDayIndex) {
   const day = new Date(dateISO + 'T00:00:00Z');
   const weekday = day.getUTCDay();
@@ -292,28 +324,39 @@ export const PRACTICE = {
   medium: { ruleset: { rule: 'sum', target: 12, valueMin: 1, valueMax: 9 }, layout: 'dome12', pairs: 8, layers: { min: 1, max: 2 } },
   hard: { ruleset: { rule: 'match', valueMin: 1, valueMax: 9, sideLock: true }, layout: 'wide18', pairs: 11, layers: { min: 1, max: 2 } },
   expert: { ruleset: { rule: 'sum', dynamic: true, targetMin: 6, targetMax: 15, valueMin: 1, valueMax: 9, sideLock: true }, layout: 'vault20', pairs: 14, layers: { min: 1, max: 3 } },
+  line: { ruleset: { rule: 'sum', target: 10, valueMin: 1, valueMax: 9, linePairs: true }, layout: 'grid16', pairs: 8, layers: { min: 1, max: 1 } },
+  falling: { ruleset: { rule: 'sum', target: 10, valueMin: 1, valueMax: 9, linePairs: true, fallingRows: true }, layout: 'grid16', pairs: 8, layers: { min: 1, max: 1 }, copyRows: 1 },
+  lift: { ruleset: { rule: 'sum', target: 10, valueMin: 1, valueMax: 9 }, layout: 'dome12', pairs: 9, layers: { min: 1, max: 2 }, lifts: 1 },
+  wild: { ruleset: { rule: 'sum', target: 10, valueMin: 1, valueMax: 9, wildNumbers: true }, layout: 'grid16', pairs: 8, layers: { min: 1, max: 1 } },
 };
 
-export function practiceContent(difficulty, sessionSalt) {
+export function practiceContent(difficulty, sessionSalt, speedBonus = true) {
   const p = PRACTICE[difficulty] || PRACTICE.easy;
   const seed = `practice-${difficulty}-${sessionSalt}`;
   return {
     contentVersion: CONTENT_VERSION,
-    id: `practice-${difficulty}-${sessionSalt}`,
+    id: speedBonus ? seed : `practice-${difficulty}-no-speed-${sessionSalt}`,
     kind: 'practice',
     name: `Practice — ${difficulty[0].toUpperCase()}${difficulty.slice(1)}`,
     seed,
-    ruleset: { ...p.ruleset },
+    ruleset: { ...p.ruleset, ...(speedBonus ? {} : { speedBonus: false }) },
     layout: p.layout,
     pairs: p.pairs,
     layers: { ...p.layers },
-    tools: { hints: Infinity, reshuffles: 2, undo: true },
+    tools: { hints: Infinity, reshuffles: 2, undo: true, ...(p.lifts ? { lifts: p.lifts } : {}),
+      ...(p.copyRows ? { copyRows: p.copyRows } : {}) },
     limits: { moves: null, timeMs: null },
     theme: 'ivory-dusk',
     ranked: false,
     mastery: false,
     par: { score: p.pairs * 110, timeMs: p.pairs * 15000 },
   };
+}
+
+export function practiceContentFromId(id, speedBonus) {
+  const match = /^practice-(\w+)-(no-speed-)?(.+)$/.exec(id);
+  if (!match) return null;
+  return practiceContent(match[1], match[3], speedBonus ?? !match[2]);
 }
 
 // ---------------------------------------------------------------------------

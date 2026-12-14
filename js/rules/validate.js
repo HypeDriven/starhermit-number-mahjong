@@ -1,7 +1,7 @@
 // Offline content validators: prove basic legality, reachable goals, bounded
 // duration, and absence of soft locks for every generated board.
 
-import { createGame, legalPairs, applyCommand, exposedTiles } from './engine.js';
+import { createGame, legalPairs, applyCommand, exposedTiles, WILD_NUMBER } from './engine.js';
 import { prepareContent } from './content.js';
 
 // Prove a reachable goal by backtracking search over legal pairs, with
@@ -83,7 +83,9 @@ export function validateContent(rawContent) {
   // basic legality: even tile count, values in range
   const values = board.values.flat();
   if (values.length !== c.pairs * 2) errors.push(`tile count ${values.length} != ${c.pairs * 2}`);
+  if (c.ruleset.wildNumbers && values.filter(v => v === WILD_NUMBER).length !== 1) errors.push('a wild board must have exactly one wild tile');
   for (const v of values) {
+    if (c.ruleset.wildNumbers && v === WILD_NUMBER) continue;
     if (v < c.ruleset.valueMin || v > c.ruleset.valueMax) errors.push(`value ${v} out of range`);
   }
 

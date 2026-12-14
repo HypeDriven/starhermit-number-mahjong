@@ -385,13 +385,14 @@ function valueTexture(value: number): { map: Texture; bump: Texture | null } {
   g.font = __l10nCanvasFont(fontSpec);
   g.textAlign = "center";
   g.textBaseline = "middle";
+  const face = value === E.WILD_NUMBER ? "★" : String(value);
   if (det) {
     // engraved: a light lower-right lip under the ink
     g.fillStyle = "rgba(255,255,255,0.55)";
-    g.fillText(String(value), 64 * k + 1.5 * k, 84 * k + 1.5 * k);
+    g.fillText(face, 64 * k + 1.5 * k, 84 * k + 1.5 * k);
   }
   g.fillStyle = ink;
-  g.fillText(String(value), 64 * k, 84 * k);
+  g.fillText(face, 64 * k, 84 * k);
   const map = new CanvasTexture(c);
   map.colorSpace = SRGBColorSpace;
   map.anisotropy = 4;
@@ -403,7 +404,7 @@ function valueTexture(value: number): { map: Texture; bump: Texture | null } {
     bg.fillRect(0, 0, W, H);
     bg.fillStyle = "#000";
     bg.font = __l10nCanvasFont(fontSpec); bg.textAlign = "center"; bg.textBaseline = "middle";
-    bg.fillText(String(value), 64 * k, 84 * k);
+    bg.fillText(face, 64 * k, 84 * k);
     bg.strokeStyle = "#555";
     bg.lineWidth = 4 * k;
     bg.strokeRect(8 * k, 8 * k, 112 * k, 144 * k);
@@ -729,6 +730,10 @@ export function buildBoard(state: State): void {
 
 /** render3d.js syncState: positions, lift, tints, exposure and the selection ring from a snapshot; event effects. */
 export function syncState(state: State, events: RulesEvent[] = [], instant = false): void {
+  if (lastState && lastState.layout.cells.length !== state.layout.cells.length) {
+    buildBoard(state);
+    return;
+  }
   lastState = state;
   cells = state.layout.cells;
   const doTween = !instant && !reducedMotion;

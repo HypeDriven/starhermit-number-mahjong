@@ -15,7 +15,7 @@ and keep lifting until the felt is bare.
 | Genre | Single-player number-pair tile solitaire (mahjong-solitaire exposure, arithmetic matching) |
 | Players | 1, with asynchronous score comparison on shared seeds |
 | Session | 60-90 s for a lesson or an early journey stage; 3-5 min for a daily or a capstone |
-| Platforms | StarHermit engine 1.55.0 script game (`engine.minor=55`): natively in the StarHermit client and in browsers through the engine's web runtime; portrait and landscape; keyboard, pointer, touch, gamepad |
+| Platforms | StarHermit engine 1.62.0 script game (`engine.minor=62`): natively in the StarHermit client and in browsers through the engine's web runtime; portrait and landscape; keyboard, pointer, touch, gamepad |
 | Rendering | `starhermit:scene` (three.js r185-like) for the desk and tiles, `starhermit:ui` for every screen and the HUD, `starhermit:canvas` for the procedural textures |
 | Networking | Offline-first. Signed in (the runtime owns sign-in and tokens), the game uses the player, the cloud save, per-player settings, the platform clock (`serverNow`) for the Daily, the high-score leaderboard (read, and score posts through `score-script.js`) and invite links; guests make no platform request |
 
@@ -138,7 +138,8 @@ becomes the new selection) and selecting a covered tile (`NOT_EXPOSED`). Every o
 the original state with a `rejected` event, which `native/main.ts` surfaces as an error toast plus `invalid`.
 
 `hint` picks `legalPairs(state)[0]`, decrements a finite hint count, sets `chain = 0`, and stores
-`hintedPair`. `reshuffle` re-plans a removal order over the *current* stacks with the rules RNG stream
+`hintedPair`. The HUD and screen reader identify each highlighted tile by number, row, and column.
+`reshuffle` re-plans a removal order over the *current* stacks with the rules RNG stream
 and re-assigns values pair by pair, so the board is solvable again and the shown target still has a
 partner. `undo` restores the previous snapshot but keeps `tick`, `elapsedMs` and `undoCount`
 monotonic — undo rewinds the board, never the clock or the audit trail.
@@ -196,9 +197,13 @@ decoration (`'deco-scene'`, `'star-chart'`, `'tile-<value>'` in `native/render.t
 | --- | --- | --- | --- | --- |
 | Journey | 44 authored stages (`JOURNEY`) | 3 hints, 1 reshuffle, undo; mastery stages cut to 0-1 hints, no undo | no | Linear unlock: stage *n* requires *n-1* completed. 3 stars per stage |
 | Daily | `dailyContent(iso, dayIndex)` — one ruleset per UTC weekday, layout/theme rotated by seed and day index, 14 pairs | 1 hint, 1 reshuffle, no undo | yes | Immutable after publication; `DAILY_EXCLUDED` marks defective days as unranked rather than replacing them |
-| Practice | 4 presets (easy/medium/hard/expert) with a random session salt | ∞ hints, 2 reshuffles, undo | no | Nothing here touches rating |
+| Practice | 5 presets (easy/medium/hard/expert/Line Pairs) with a random session salt | ∞ hints, 2 reshuffles, undo | no | Nothing here touches rating |
 | Challenges | 6 fixed-seed trials (`CHALLENGES`) | per-challenge, down to none at all | yes | Sprint, Frugal Astronomer, The Locked Gallery, Unstable Instrument, Monolith, Zenith Protocol |
 | Learn | 5 scripted lessons with fixed tile values and fixed targets | ∞ hints, undo | no | Sequential unlock; replayable |
+
+Line Pairs is a flat 4×4 Practice board with a sum target of 10. Pairs connect along a clear row, column, or diagonal, or across the break between the last tile of one occupied row and the first tile of the next. Clearing tiles opens new paths. Dealing, hints, reshuffles and replay use the same path rule.
+
+Practice starts immediately by default and omits time-based scoring and time targets from its scorecard. Turn on Speed bonus in setup to restore quick-pair scoring and the opening countdown. Restarting or resuming the round keeps the choice.
 
 **Difficulty curve.** Journey blocks introduce one idea at a time and close with a mastery stage that
 removes assists: 1-5 `sum` · 6-10 `match` · 11-15 `diff` · 16-20 stacked layers · 21-25 side locks ·
@@ -436,7 +441,7 @@ without ending a round.
 
 `starhermit.txt` declares `name`, `description`, `owner`, `server=score-script.js`, `version`, `cover`,
 `launch=index.html` (the web loader `npm run package` writes), `engine.api=1`, `engine.entry=native/main.ts`,
-`engine.version=1.55.0`, `engine.minor=55`, `engine.capabilities=platform,storage,clipboard`, and a
+`engine.version=1.62.0`, `engine.minor=62`, `engine.capabilities=platform,storage,clipboard`, and a
 `control.<action>` and `engine.gamepad.<action>` default for every action.
 
 - *Player* — the runtime signs players in (`player()`); the title offers **Sign in with StarHermit**
@@ -559,9 +564,9 @@ The string tables include complete regional variants for `fr-BE`, `de-BE`, `en-S
 
 <!-- regional-localization:end -->
 
-## Engine 1.55.0
+## Engine 1.62.0
 
-Browser play uses the StarHermit 1.55.0 web runtime on WebGPU, or WebGL 2 where WebGPU is missing. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
+Browser play uses the StarHermit 1.62.0 web runtime on WebGPU, or WebGL 2 where WebGPU is missing. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
 
 Toasts use native engine stacking, styling, accessibility and lifetime management.
 
@@ -575,4 +580,4 @@ Higher graphics tiers use native per-object motion blur for moving pieces and ef
 
 On engine 1.53.0 and later, browser play through WebGL 2 compiles a frame's shader programs together and holds that frame until they are linked, blends skinned meshes in one pass, reuses the window pass's depth, and uses a hardware WebGL 2 context when WebGPU's adapter is software.
 
-On engine 1.55.0 (host API minor 55), slow devices get the engine's resolution and quality budget at the lowest graphics levels.
+On engine 1.62.0 (host API minor 62), Graphics offers Auto and Custom. Auto uses browser GPU timings when available and holds its resolution through hitches that lowering the scale does not improve. The runtime also caps its startup estimate for recognized low-throughput mobile GPUs and delays reduced shader variants until a frame first needs them.

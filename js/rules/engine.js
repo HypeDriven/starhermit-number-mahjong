@@ -5,6 +5,7 @@
 import { makeStream, hashString } from './rng.js';
 
 export const RULES_VERSION = 1;
+export const WILD_NUMBER = 0;
 
 export const TERMINAL = {
   CLEARED: 'cleared',       // every tile removed — victory
@@ -20,9 +21,14 @@ export const REJECT = {
   NOT_EXPOSED: 'tile is covered or blocked',
   SAME_TILE: 'cannot pair a tile with itself',
   RULE_MISMATCH: 'values do not satisfy the round rule',
+  LINE_BLOCKED: 'Connect the tiles along a clear line or across a row break.',
   NO_SELECTION: 'no tile selected',
   NO_HINTS: 'no hints remaining',
   NO_RESHUFFLES: 'no reshuffles remaining',
+  NO_LIFTS: 'no lifts remaining',
+  NOT_BURIED: 'choose a buried tile in a free stack',
+  NO_EXTRA_ROWS: 'no row copies remaining',
+  CAN_STILL_PAIR: 'there is still a legal pair',
   NO_UNDO: 'nothing to undo',
   UNDO_DISABLED: 'undo is not permitted in this mode',
   HINT_DISABLED: 'hints are not permitted in this mode',
@@ -84,6 +90,8 @@ export function createGame(content, boardSpec) {
       hints: content.tools?.hints ?? 0,
       reshuffles: content.tools?.reshuffles ?? 0,
       undo: content.tools?.undo ?? false,
+      ...(content.tools?.lifts ? { lifts: content.tools.lifts } : {}),
+      ...(content.tools?.copyRows ? { copyRows: content.tools.copyRows } : {}),
     },
     limits: { moves: content.limits?.moves ?? null, timeMs: content.limits?.timeMs ?? null },
     targetSequence,         // null unless dynamic targets
@@ -159,14 +167,42 @@ export function exposedTiles(state) {
   return out;
 }
 
+export function liftableTiles(state) {
+  if (state.status !== 'active' || !(state.tools.lifts > 0)) return [];
+  return state.stacks.flatMap(stack => stack.length > 1 && isExposed(state, stack.at(-1))
+    ? stack.slice(0, -1) : []);
+}
+
 export function pairSatisfies(state, valueA, valueB) {
   const r = state.ruleset;
+  if (r.wildNumbers && (valueA === WILD_NUMBER || valueB === WILD_NUMBER)) return valueA !== valueB;
   switch (r.rule) {
     case 'sum': return valueA + valueB === currentTarget(state);
     case 'match': return valueA === valueB;
     case 'diff': return Math.abs(valueA - valueB) === r.diff;
     default: return false;
   }
+}
+
+function readingOrder(a, b) {
+  return a.y - b.y || a.x - b.x;
+}
+
+function hasClearLine(state, stackA, stackB) {
+  const start = state.layout.cells[stackA], end = state.layout.cells[stackB];
+  const dx = end.x - start.x, dy = end.y - start.y;
+  const horizontal = dy === 0, vertical = dx === 0;
+  const straight = horizontal || vertical || Math.abs(dx) === Math.abs(dy);
+  const [first, last] = readingOrder(start, end) < 0 ? [start, end] : [end, start];
+  let lineBlocked = false, wrapBlocked = false;
+  for (let i = 0; i < state.stacks.length; i++) {
+    if (!state.stacks[i].length || i === stackA || i === stackB) continue;
+    const cell = state.layout.cells[i];
+    const x = cell.x - start.x, y = cell.y - start.y;
+    if (straight && x * dy === y * dx && x * (x - dx) + y * (y - dy) < 0) lineBlocked = true;
+    if (readingOrder(first, cell) < 0 && readingOrder(cell, last) < 0) wrapBlocked = true;
+  }
+  return (straight && !lineBlocked) || (!horizontal && !wrapBlocked);
 }
 
 // The single legal-action API used by play, hints, and tutorials alike.
@@ -177,7 +213,8 @@ export function legalPairs(state) {
   for (let i = 0; i < exposed.length; i++) {
     for (let j = i + 1; j < exposed.length; j++) {
       const a = state.tiles[exposed[i]], b = state.tiles[exposed[j]];
-      if (pairSatisfies(state, a.value, b.value)) out.push([a.id, b.id]);
+      if (pairSatisfies(state, a.value, b.value)
+          && (!state.ruleset.linePairs || hasClearLine(state, a.stack, b.stack))) out.push([a.id, b.id]);
     }
   }
   return out;
@@ -188,7 +225,7 @@ export function terminalReason(state) { return state.reason; }
 
 export function score(state) {
   const p = state.scoreParts;
-  const total = p.pairs + p.speed + p.chain + p.clear + p.time;
+  const total = p.pairs + p.speed + p.chain + p.clear + p.time + (p.rows ?? 0) + (p.reach ?? 0);
   return { ...p, total };
 }
 
@@ -232,6 +269,7 @@ export function validateCommand(state, cmd) {
       if (a.id === b.id) return { ok: false, reason: REJECT.SAME_TILE };
       if (!isExposed(state, a.id) || !isExposed(state, b.id)) return { ok: false, reason: REJECT.NOT_EXPOSED };
       if (!pairSatisfies(state, a.value, b.value)) return { ok: false, reason: REJECT.RULE_MISMATCH };
+      if (state.ruleset.linePairs && !hasClearLine(state, a.stack, b.stack)) return { ok: false, reason: REJECT.LINE_BLOCKED };
       return { ok: true };
     }
     case 'hint': {
@@ -243,6 +281,18 @@ export function validateCommand(state, cmd) {
     case 'reshuffle': {
       if (state.status !== 'active') return { ok: false, reason: REJECT.NOT_ACTIVE };
       if (tools.reshuffles <= 0) return { ok: false, reason: REJECT.NO_RESHUFFLES };
+      return { ok: true };
+    }
+    case 'lift': {
+      if (state.status !== 'active') return { ok: false, reason: REJECT.NOT_ACTIVE };
+      if (!(tools.lifts > 0)) return { ok: false, reason: REJECT.NO_LIFTS };
+      if (!liftableTiles(state).includes(cmd.tileId)) return { ok: false, reason: REJECT.NOT_BURIED };
+      return { ok: true };
+    }
+    case 'copy-rows': {
+      if (state.status !== 'active') return { ok: false, reason: REJECT.NOT_ACTIVE };
+      if (!(tools.copyRows > 0) || remainingTiles(state) < 2) return { ok: false, reason: REJECT.NO_EXTRA_ROWS };
+      if (legalPairs(state).length) return { ok: false, reason: REJECT.CAN_STILL_PAIR };
       return { ok: true };
     }
     case 'undo': {
@@ -263,7 +313,7 @@ export function validateCommand(state, cmd) {
 export function applyCommand(state, cmd) {
   const v = validateCommand(state, cmd);
   if (!v.ok) {
-    if (cmd && (cmd.type === 'pair') && v.reason === REJECT.RULE_MISMATCH) {
+    if (cmd && cmd.type === 'pair' && (v.reason === REJECT.RULE_MISMATCH || v.reason === REJECT.LINE_BLOCKED)) {
       // Wrong-rule attempts are feedback, not errors: counted as a statistic
       // used only for tie-breaks. Score is never reduced.
       const next = cloneState(state);
@@ -311,7 +361,7 @@ export function applyCommand(state, cmd) {
 
   switch (cmd.type) {
     case 'select': {
-      next.hintedPair = null;
+      if (!next.hintedPair?.includes(cmd.tileId)) next.hintedPair = null;
       if (next.selected === cmd.tileId) {
         next.selected = null;
         events.push({ type: 'deselect', tile: cmd.tileId });
@@ -325,6 +375,7 @@ export function applyCommand(state, cmd) {
       const a = next.tiles[cmd.tileA], b = next.tiles[cmd.tileB];
       removeTile(next, a.id);
       removeTile(next, b.id);
+      const boardBonus = next.ruleset.fallingRows ? scoreFallingPair(next, a.stack, b.stack) : 0;
       next.movesUsed++;
       next.pairsCleared++;
       next.chain++;
@@ -332,7 +383,7 @@ export function applyCommand(state, cmd) {
       // scoring: base + speed + chain (all integers)
       const base = 100;
       const dt = next.pairsCleared === 1 ? 0 : next.elapsedMs - next.lastPairAtMs;
-      const speed = dt > 0 && dt <= 4000 ? Math.round(50 * (1 - dt / 4000)) : 0;
+      const speed = next.ruleset.speedBonus !== false && dt > 0 && dt <= 4000 ? Math.round(50 * (1 - dt / 4000)) : 0;
       const chainBonus = Math.min(25 * (next.chain - 1), 150);
       next.scoreParts.pairs += base;
       next.scoreParts.speed += speed;
@@ -340,7 +391,7 @@ export function applyCommand(state, cmd) {
       next.lastPairAtMs = next.elapsedMs;
       next.selected = null;
       next.hintedPair = null;
-      events.push({ type: 'pair', tileA: a.id, tileB: b.id, values: [a.value, b.value], chain: next.chain, gained: base + speed + chainBonus });
+      events.push({ type: 'pair', tileA: a.id, tileB: b.id, values: [a.value, b.value], chain: next.chain, gained: base + speed + chainBonus + boardBonus });
       if (next.targetSequence) next.targetIndex++;
       checkTerminal(next, events);
       break;
@@ -367,6 +418,30 @@ export function applyCommand(state, cmd) {
       next.rngState = rng.state;
       events.push({ type: 'reshuffle' });
       // A reshuffle must always restore at least one legal pair.
+      checkTerminal(next, events);
+      break;
+    }
+    case 'lift': {
+      const tile = next.tiles[cmd.tileId];
+      const stack = next.stacks[tile.stack];
+      stack.splice(stack.indexOf(tile.id), 1);
+      stack.push(tile.id);
+      stack.forEach((id, level) => { next.tiles[id].level = level; });
+      next.tools.lifts--;
+      next.selected = null;
+      next.hintedPair = null;
+      next.chain = 0;
+      events.push({ type: 'lift', tile: tile.id });
+      checkTerminal(next, events);
+      break;
+    }
+    case 'copy-rows': {
+      const count = appendRemaining(next);
+      next.tools.copyRows--;
+      next.selected = null;
+      next.hintedPair = null;
+      next.chain = 0;
+      events.push({ type: 'copy-rows', count });
       checkTerminal(next, events);
       break;
     }
@@ -404,6 +479,75 @@ function removeTile(state, tileId) {
   if (i >= 0) col.splice(i, 1);
 }
 
+// Falling Lines is flat. Copy surviving values in reading order, laying out
+// new full-width rows. If that order still has no legal pair, place one verified
+// complementary pair next to each other in the first of the new rows.
+function appendRemaining(state) {
+  const cells = state.layout.cells;
+  const values = cells.map((cell, index) => ({ cell, index }))
+    .sort((a, b) => readingOrder(a.cell, b.cell))
+    .flatMap(({ index }) => state.stacks[index].map(id => state.tiles[id].value));
+  const minX = Math.min(...cells.map(cell => cell.x));
+  const width = Math.max(...cells.map(cell => cell.x)) - minX + 1;
+  const startY = Math.max(...cells.map(cell => cell.y)) + 1;
+  const firstAdded = Object.keys(state.tiles).length;
+  const rows = Math.ceil(values.length / width);
+  for (let i = 0; i < rows * width; i++) {
+    const stack = cells.length;
+    cells.push({ x: minX + i % width, y: startY + Math.floor(i / width) });
+    const id = firstAdded + i;
+    if (i < values.length) {
+      state.tiles[id] = { id, value: values[i], stack, level: 0 };
+      state.stacks.push([id]);
+    } else state.stacks.push([]);
+  }
+  if (!legalPairs(state).length) {
+    const start = values.findIndex((value, i) => values.slice(i + 1).some(other => pairSatisfies(state, value, other)));
+    if (start >= 0) {
+      const end = values.findIndex((value, i) => i > start && pairSatisfies(state, values[start], value));
+      const first = state.tiles[firstAdded], second = state.tiles[firstAdded + 1];
+      const a = state.tiles[firstAdded + start], b = state.tiles[firstAdded + end];
+      [first.value, a.value] = [a.value, first.value];
+      [second.value, b.value] = [b.value, second.value];
+    }
+  }
+  state.totalPairs += values.length / 2;
+  return values.length;
+}
+
+function scoreFallingPair(state, stackA, stackB) {
+  const first = state.layout.cells[stackA], second = state.layout.cells[stackB];
+  const rows = collapseRows(state, first.y, second.y);
+  if (rows) {
+    state.stacks.forEach((stack, index) => {
+      for (const id of stack) state.tiles[id].stack = index;
+    });
+  }
+  const reach = 2 * Math.max(0, Math.abs(first.x - second.x) + Math.abs(first.y - second.y) - 1);
+  const rowBonus = rows * 10;
+  state.scoreParts.rows = (state.scoreParts.rows ?? 0) + rowBonus;
+  state.scoreParts.reach = (state.scoreParts.reach ?? 0) + reach;
+  return rowBonus + reach;
+}
+
+// Falling boards use a full rectangular grid. Only the rows the pair touched
+// can have just emptied. Rows retain their horizontal gaps when they drop.
+function collapseRows(state, yA, yB) {
+  const cells = state.layout.cells;
+  const cleared = [...new Set([yA, yB])].filter(y =>
+    !state.stacks.some((stack, i) => cells[i].y === y && stack.length));
+  if (!cleared.length) return 0;
+  const settled = cells.map(() => []);
+  state.stacks.forEach((stack, index) => {
+    if (!stack.length) return;
+    const { x, y } = cells[index];
+    const drop = cleared.filter(clearedY => y < clearedY).length;
+    settled[cellIndexAt(state, x, y + drop)] = stack;
+  });
+  state.stacks = settled;
+  return cleared.length;
+}
+
 function checkTerminal(state, events) {
   if (remainingTiles(state) === 0) {
     state.status = 'won';
@@ -419,7 +563,7 @@ function checkTerminal(state, events) {
     events.push({ type: 'terminal', reason: state.reason });
     return;
   }
-  if (!legalPairs(state).length && state.tools.reshuffles <= 0) {
+  if (!legalPairs(state).length && state.tools.reshuffles <= 0 && !(state.tools.copyRows > 0) && !liftableTiles(state).length) {
     state.status = 'lost';
     state.reason = TERMINAL.NO_MOVES;
     finalizeClearBonus(state);
@@ -451,8 +595,8 @@ function reshuffleRemaining(state, rng) {
   const r = state.ruleset;
   for (const [idA, idB] of order) {
     const [va, vb] = makePairValues(r, target, rng);
-    state.tiles[idA].value = va;
-    state.tiles[idB].value = vb;
+    if (!r.wildNumbers || state.tiles[idA].value !== WILD_NUMBER) state.tiles[idA].value = va;
+    if (!r.wildNumbers || state.tiles[idB].value !== WILD_NUMBER) state.tiles[idB].value = vb;
   }
 }
 
@@ -479,13 +623,32 @@ export function planRemovalOrder(state, rng) {
       // dead end: one exposed stack but tiles remain elsewhere
       return null;
     }
-    const iA = rng.int(exposed.length);
-    let iB = rng.int(exposed.length - 1);
-    if (iB >= iA) iB++;
-    const sA = exposed[iA], sB = exposed[iB];
+    let sA, sB;
+    if (state.ruleset.linePairs) {
+      // In flat Line Pairs, consecutive occupied cells in reading order
+      // always connect. Any even remainder therefore has a removal order.
+      const connected = [];
+      for (let i = 0; i < exposed.length; i++) {
+        for (let j = i + 1; j < exposed.length; j++) {
+          const a = exposed[i], b = exposed[j];
+          if (hasClearLine(sim, a, b)) connected.push([a, b]);
+        }
+      }
+      if (!connected.length) return null;
+      [sA, sB] = connected[rng.int(connected.length)];
+    } else {
+      const iA = rng.int(exposed.length);
+      let iB = rng.int(exposed.length - 1);
+      if (iB >= iA) iB++;
+      sA = exposed[iA];
+      sB = exposed[iB];
+    }
     order.push([sim.stacks[sA][sim.stacks[sA].length - 1], sim.stacks[sB][sim.stacks[sB].length - 1]]);
     sim.stacks[sA].pop();
     sim.stacks[sB].pop();
+    if (sim.ruleset.fallingRows) {
+      collapseRows(sim, sim.layout.cells[sA].y, sim.layout.cells[sB].y);
+    }
     if (sim.stacks.every(c => c.length === 0)) return order;
   }
   return null;
@@ -568,6 +731,8 @@ export function stateHash(state) {
     resh: state.reshufflesUsed,
     ti: state.targetIndex,
     rng: state.rngState,
+    ...(state.tools.lifts == null ? {} : { lifts: state.tools.lifts }),
+    ...(state.tools.copyRows == null ? {} : { copyRows: state.tools.copyRows, cells: state.layout.cells }),
   };
   return hashString(JSON.stringify(view)).toString(16).padStart(8, '0');
 }

@@ -36,7 +36,7 @@ import * as render from "./render.ts";
 import { drawScreens } from "./screens.ts";
 import { applyTokens, initStyles } from "./style.ts";
 
-export type Screen = "title" | "journey" | "modesetup" | "practice" | "challenge" | "learn" | "results" | "settings" | "help" | "scores";
+export type Screen = "title" | "journey" | "modesetup" | "daily-month" | "practice" | "challenge" | "learn" | "results" | "settings" | "help" | "scores" | "lift";
 export type Phase = "title" | "mode-select" | "countdown" | "active" | "paused" | "resolving" | "results";
 export interface Results {
   state: State; content: Content; breakdown: Score; stars: number | null; newAchievements: Achievement[]; placement: number; postLb: boolean;
@@ -54,7 +54,7 @@ export const ACHIEVEMENTS: Achievement[] = [
   { key: "daily-7", name: N("Weekly Watcher"), desc: N("Complete dailies on 7 different days.") },
   { key: "marathon", name: N("Long Exposure"), desc: N("Remove 1,000 tiles in total across all rounds.") },
 ];
-const DIFFICULTY: Record<string, string> = { easy: N("Easy"), medium: N("Medium"), hard: N("Hard"), expert: N("Expert") };
+const DIFFICULTY: Record<string, string> = { easy: N("Easy"), medium: N("Medium"), hard: N("Hard"), expert: N("Expert"), line: N("Line Pairs"), falling: N("Falling Lines"), lift: N("Buried Tiles"), wild: N("Wild Numbers") };
 export { DIFFICULTY };
 
 export const app = {
@@ -80,6 +80,8 @@ export const app = {
   lesson: null as { text: string; isLast: boolean } | null,
   countdown: null as string | null,
   pending: null as Content | null,
+  dailyMonthOffset: 0,
+  dailyFromCalendar: false,
   setupBlurb: null as string | null,
   results: null as Results | null,
   lb: null as platform.Posted | "posting" | null,
@@ -202,6 +204,7 @@ export function open(screen: Screen): void {
 }
 /** data-act="back": Settings / Help over a paused round go back to it, everything else to the title. */
 export function back(): void {
+  if (app.screen === "lift") { resumeRound(); return; }
   if (app.returnTo === "pause") {
     sfx("modal-close");
     app.returnTo = null;
@@ -210,6 +213,10 @@ export function back(): void {
     return;
   }
   sfx(app.screen === "settings" ? "settings-saved" : "back");
+  if (app.screen === "modesetup" && app.pending?.kind === "daily" && app.dailyFromCalendar) {
+    show("daily-month", `daily-${app.pending.date}`);
+    return;
+  }
   toTitle();
 }
 export function openSettings(fromPause: boolean): void {
@@ -245,20 +252,42 @@ export function openStage(id: string): void {
   const st = C.JOURNEY.find((j) => j.id === id);
   if (st) openModeSetup({ ...st });
 }
-export function openDaily(): void {
+export function openDaily(date?: string): void {
   sfx("ui");
   try {
-    const { iso, dayIndex } = todayDailyInfo();
-    openModeSetup(C.dailyContent(iso, dayIndex));
+    const { iso } = todayDailyInfo();
+    if (date && date > iso) return;
+    app.dailyFromCalendar = !!date;
+    if (!date) app.dailyMonthOffset = 0;
+    openModeSetup(C.dailyContentForDate(date ?? iso, iso));
   } catch (err) {
     // A bad clock must never leave the menu silently unresponsive.
     toast(T("Could not set up today’s daily (clock problem). Using this device’s clock — try again."));
     console.warn(`daily setup failed: ${String(err)}`);
   }
 }
+export function openDailyCalendar(): void {
+  sfx("tab-switch");
+  const date = (app.screen === "results" ? app.results?.content : app.pending)?.date;
+  const today = todayDailyInfo().iso;
+  const monthIndex = (iso: string): number => Number(iso.slice(0, 4)) * 12 + Number(iso.slice(5, 7));
+  app.dailyMonthOffset = date ? Math.min(0, monthIndex(date) - monthIndex(today)) : 0;
+  if (app.screen === "results") toTitle();
+  show("daily-month", date ? `daily-${date}` : `daily-${today}`);
+}
+export function shiftDailyMonth(by: number): void {
+  app.dailyMonthOffset = Math.min(0, app.dailyMonthOffset + by);
+  sfx("tab-switch");
+  show("daily-month", by < 0 ? "daily-prev" : "daily-next");
+}
 export function openPractice(level: string): void {
   sfx("ui");
-  openModeSetup(C.practiceContent(level, Math.random().toString(36).slice(2, 8)));
+  openModeSetup(C.practiceContent(level, Math.random().toString(36).slice(2, 8), false));
+}
+export function setPracticeSpeedBonus(enabled: boolean): void {
+  const pending = app.pending;
+  if (pending?.kind !== "practice") return;
+  app.pending = C.practiceContentFromId(pending.id, enabled) ?? pending;
 }
 export function openChallenge(id: string): void {
   sfx("ui");
@@ -320,7 +349,7 @@ export function beginRound(content: Content): void {
   app.phase = "countdown";
   clock.ms = 0;
   clock.running = false;
-  if (reduced()) { activate(); return; }
+  if (reduced() || p.content.ruleset.speedBonus === false) { activate(); return; }
   countdown = { n: 3, steps: 0 };
   app.countdown = "3";
   sfx("countdown");
@@ -363,12 +392,10 @@ export function resumeSavedRound(contentId: string): void {
   let content: Content | null = null;
   if (contentId.startsWith("daily-")) {
     const iso = contentId.slice(6);
-    content = C.dailyContent(iso, Math.floor(new Date(iso + "T00:00:00Z").getTime() / 86400000));
+    content = C.dailyContentForDate(iso, todayDailyInfo().iso);
   } else if (contentId.startsWith("journey-")) content = C.JOURNEY.find((j) => j.id === contentId) ?? null;
-  else if (contentId.startsWith("practice-")) {
-    const m = contentId.match(/^practice-(\w+)-(.+)$/);
-    if (m) content = C.practiceContent(m[1]!, m[2]!);
-  } else if (contentId.startsWith("chal-")) content = C.challengeContent(contentId);
+  else if (contentId.startsWith("practice-")) content = C.practiceContentFromId(contentId);
+  else if (contentId.startsWith("chal-")) content = C.challengeContent(contentId);
   if (!content) { toast(T("Cannot resume this round"), true); return; }
   const p = prepared(content);
   enterRound(p.content, p.board, state);
@@ -381,9 +408,13 @@ export function resumeSavedRound(contentId: string): void {
   announce(away + " " + boardSummary(state));
 }
 
+export function tileValue(value: number): string | number {
+  return value === E.WILD_NUMBER ? T("Wild") : value;
+}
+
 export function boardSummary(state: State): string {
   const exposed = E.exposedTiles(state);
-  const vals = exposed.map((id) => state.tiles[id]!.value).join(", ");
+  const vals = exposed.map((id) => tileValue(state.tiles[id]!.value)).join(", ");
   const rule = C.describeRuleShort(state.ruleset, E.currentTarget(state));
   return T("{rule}. {n} tiles exposed with values: {values}. {left} tiles remain.", { rule, n: exposed.length, values: vals, left: E.remainingTiles(state) });
 }
@@ -396,7 +427,7 @@ export function dispatch(cmd: Command): void {
   const before = app.state;
   const { state: next, events } = E.applyCommand(before, cmd);
   if (next === before && events[0]?.type === "rejected") {
-    if (cmd.type === "hint" || cmd.type === "reshuffle" || cmd.type === "undo") {
+    if (cmd.type === "hint" || cmd.type === "reshuffle" || cmd.type === "lift" || cmd.type === "copy-rows" || cmd.type === "undo") {
       toast(T(events[0].reason ?? "Not allowed"), true);
       sfx("invalid");
     }
@@ -415,7 +446,7 @@ function afterCommand(events: RulesEvent[], before: State): void {
     switch (ev.type) {
       case "select":
         sfx("select");
-        announce(T("Tile {v} selected. {hint}", { v: st.tiles[ev.tile!]!.value, hint: partnerHint(ev.tile!) }));
+        announce(T("Tile {v} selected. {hint}", { v: tileValue(st.tiles[ev.tile!]!.value), hint: partnerHint(ev.tile!) }));
         break;
       case "deselect": sfx("deselect"); break;
       case "invalid":
@@ -428,20 +459,35 @@ function afterCommand(events: RulesEvent[], before: State): void {
         // a deeper tile sliding free under the removed pair
         if (E.exposedTiles(st).some((id) => st.tiles[id] && !E.isExposed(before, id))) sfx("expose");
         if (st.ruleset.dynamic && st.status === "active") sfx("target-shift");
-        announce(T("{a} and {b} removed, +{gained}. {left} pairs left.", { a: ev.values![0], b: ev.values![1], gained: ev.gained!, left: E.remainingTiles(st) / 2 })
+        announce(T("{a} and {b} removed, +{gained}. {left} pairs left.", { a: tileValue(ev.values![0]), b: tileValue(ev.values![1]), gained: ev.gained!, left: E.remainingTiles(st) / 2 })
           + (st.ruleset.dynamic ? " " + T("New target: {n}.", { n: E.currentTarget(st)! }) : ""));
         break;
       }
       case "hint": {
         sfx("hint");
         const a = st.tiles[ev.tileA!]!, b = st.tiles[ev.tileB!]!;
-        announce(T("Hint: try {a} and {b}.", { a: a.value, b: b.value }));
-        toast(T("Hint: {pair}", { pair: `${a.value} ${hintJoiner(st)} ${b.value}` }));
+        const location = (tile: typeof a): string => {
+          const cell = st.layout.cells[tile.stack]!;
+          return T("tile {v}, row {row} column {col}", { v: tileValue(tile.value), row: cell.y + 1, col: cell.x + 1 });
+        };
+        const values = T("Hint: {pair}", { pair: `${tileValue(a.value)} ${hintJoiner(st)} ${tileValue(b.value)}` });
+        const first = location(a), second = location(b);
+        announce(T("Hint: try {a} and {b}.", { a: first, b: second }));
+        toast(`${values} · ${first} · ${second}`);
         break;
       }
       case "reshuffle":
         sfx("reshuffle");
         announce(T("Remaining tiles reshuffled.") + " " + boardSummary(st));
+        break;
+      case "lift":
+        sfx("expose");
+        announce(boardSummary(st));
+        break;
+      case "copy-rows":
+        sfx("expose");
+        toast(T("{n} tiles copied into new rows.", { n: ev.count! }));
+        announce(boardSummary(st));
         break;
       case "undo":
         sfx("undo");
@@ -460,6 +506,9 @@ export function partnerHint(tileId: number): string {
   const st = app.state!;
   const v = st.tiles[tileId]!.value;
   const r = st.ruleset;
+  if (r.wildNumbers && E.exposedTiles(st).some(id => st.tiles[id]!.value === E.WILD_NUMBER)) {
+    return T("The wild tile pairs with any exposed number.");
+  }
   switch (r.rule) {
     case "sum": return T("Partner must be {n}.", { n: E.currentTarget(st)! - v });
     case "match": return T("Partner must also be {n}.", { n: v });
@@ -487,6 +536,19 @@ export function chooseTile(tileId: number): void {
 }
 export const hint = (): void => dispatch({ type: "hint" });
 export const reshuffle = (): void => dispatch({ type: "reshuffle" });
+export const copyRows = (): void => dispatch({ type: "copy-rows" });
+export function openLift(): void {
+  if (app.phase !== "active" || app.overlay || !app.state || !E.liftableTiles(app.state).length) return;
+  app.phase = "paused";
+  clock.running = false;
+  audio.setSuspended(true);
+  show("lift");
+}
+export function liftTile(tileId: number): void {
+  if (app.screen !== "lift") return;
+  resumeRound();
+  dispatch({ type: "lift", tileId });
+}
 export const undo = (): void => dispatch({ type: "undo" });
 
 // ------------------------------------------------------------------ the timer (on fixed steps)
@@ -549,7 +611,7 @@ function showResults(): void {
     const iso = content.id.slice("daily-".length);
     const prev = p.dailyHistory[iso];
     p.dailyHistory[iso] = { score: Math.max(breakdown.total, prev?.score || 0), completed: (prev?.completed || false) || won };
-    p.lastDailyDate = iso;
+    if (!p.lastDailyDate || p.lastDailyDate < iso) p.lastDailyDate = iso;
   }
   if (content.kind === "challenge" && won) {
     const prev = p.challenges[content.id];
@@ -567,8 +629,7 @@ function showResults(): void {
   }
   const newAchievements = checkAchievements();
   platform.saveNow();
-  // signed in: every finished Daily round and every won Challenge posts its total to the high-score board
-  const postLb = platform.signedIn() && (content.kind === "daily" || (content.kind === "challenge" && won));
+  const postLb = platform.signedIn() && ((content.kind === "daily" && content.ranked) || (content.kind === "challenge" && won));
   app.results = { state: st, content, breakdown, stars, newAchievements, placement, postLb };
   app.lb = postLb ? "posting" : null;
   show("results", won && nextStage() ? "btn-next" : "btn-retry");
@@ -722,13 +783,9 @@ export function restartRound(): void {
   let content: Content;
   const stage = C.JOURNEY.find((j) => j.id === c.id);
   if (stage) content = { ...stage };
-  else if (c.kind === "practice") {
-    const m = c.id.match(/^practice-(\w+)-(.+)$/);
-    content = m ? C.practiceContent(m[1]!, m[2]!) : c;
-  } else if (c.kind === "daily") {
-    const { iso, dayIndex } = todayDailyInfo();
-    content = C.dailyContent(iso, dayIndex);
-  } else if (c.kind === "challenge") content = C.challengeContent(c.id);
+  else if (c.kind === "practice") content = C.practiceContentFromId(c.id) ?? c;
+  else if (c.kind === "daily") content = C.dailyContentForDate(c.date!, todayDailyInfo().iso);
+  else if (c.kind === "challenge") content = C.challengeContent(c.id);
   else if (c.kind === "lesson") content = C.lessonContent(c.id);
   else content = c;
   teardownRound();
@@ -805,14 +862,14 @@ onAction((e) => {
   const play = inRound() && app.overlay === null;
   switch (e.action) {
     case "back":
-      if (app.phase === "paused" && app.overlay === "pause") resumeRound();
+      if (app.phase === "paused" && (app.overlay === "pause" || app.screen === "lift")) resumeRound();
       else if (play && app.phase === "active") {
         if (app.state!.selected != null) dispatch({ type: "select", tileId: app.state!.selected });
         else pauseRound();
       }
       break;
     case "pause":
-      if (app.phase === "paused" && app.overlay === "pause") resumeRound();
+      if (app.phase === "paused" && (app.overlay === "pause" || app.screen === "lift")) resumeRound();
       else if (play) pauseRound();
       break;
     case "hint": if (play) hint(); break;
@@ -862,7 +919,7 @@ function pointerInput(): void {
   const live = inRound() && app.phase === "active" && app.overlay === null && !app.board2d;
   for (const ev of pevents.splice(0)) {
     if (ev.kind === "down") {
-      downAt = live && !onHud(ev.x, ev.y) ? { ...ev, drag: false } : null;
+      downAt = live && !ui.pointerCaptured() && !onHud(ev.x, ev.y) ? { ...ev, drag: false } : null;
       if (downAt) ui.setFocus(null);
       continue;
     }
