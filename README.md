@@ -7,14 +7,14 @@ values satisfy the round's rule (sum target, matching twins, or exact
 difference), uncovering deeper tiles as you play. Practice also offers Line
 Pairs, a flat board where pairs must connect along a clear path.
 
-A StarHermit engine script game (engine 1.71.0, `engine.minor=70`): one package
+A StarHermit engine script game (engine 1.72.0, `engine.minor=71`): one package
 played natively by the StarHermit client and in browsers by the engine's web
 runtime. See `spec.md` for the full design.
 
 ## Run
 
 ```
-export STARHERMIT=/path/to/starhermit  # use the 1.71.0 runtime
+export STARHERMIT=/path/to/starhermit  # use the 1.72.0 runtime
 $STARHERMIT .                     # play natively
 npm run package                   # after every change: writes index.html + starhermit-files.json
 node server.js 8080               # serve the folder for the web runtime
