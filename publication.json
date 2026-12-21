@@ -12,7 +12,7 @@
     "metadataSource": "starhermit.txt",
     "createdAt": "2026-08-17T16:42:38.39872+00:00",
     "coverArtSource": "manifest",
-    "coverArtUpdatedAt": "2026-12-17T15:37:38.208813+00:00",
+    "coverArtUpdatedAt": "2026-12-21T13:45:58.320258+00:00",
     "submittedByUserId": "2712e04e-461b-4d23-81ae-e40b429128a8",
     "submittedByUsername": "starhermit",
     "hosting": {
@@ -22,9 +22,9 @@
       "pinnedCommitSha": null,
       "deployedCommitSha": null,
       "deployError": null,
-      "deployedAt": "2026-12-17T15:37:38.187521+00:00",
+      "deployedAt": "2026-12-21T13:45:58.30697+00:00",
       "externalLaunchUrl": null,
-      "engineVersion": "1.71.0",
+      "engineVersion": "1.72.0",
       "deployWarning": null
     },
     "description": "Remove available number-tile pairs that satisfy the current matching rule until the board is clear.",
@@ -36,10 +36,10 @@
     "links": [],
     "isDisabled": false
   },
-  "publishedAt": "2026-12-17T15:37:38.350Z",
-  "sourceCommit": "ff196ee14775ff919ca197cfd9abf9ad4d422ffd",
-  "bytesReceived": 3076645,
-  "archiveSha256": "54c36a5feb7fc20a8a351299d547b26120237575c78bfe28643a5b28f736e952",
+  "publishedAt": "2026-12-21T13:45:58.430Z",
+  "sourceCommit": "720236f97b3d2338f844f1e78d0477f50dd92aa7",
+  "bytesReceived": 3076608,
+  "archiveSha256": "fe1849a52cbf88ab5ceac3cd1d1c4294cdd3a8a894d202c34bd5970984bb1b89",
   "indexSha256": "8429e09e9f4397e673398a01db21b4f556db3d94f5b92e9aa411d89169c34403",
   "result": {
     "staged": false,
@@ -48,10 +48,10 @@
     "clientPublished": true,
     "serverImageLoaded": false,
     "imageDigest": null,
-    "bytesReceived": 3076645,
+    "bytesReceived": 3076608,
     "mode": "replace",
     "filesRemoved": 0,
-    "engineVersion": "1.71.0",
+    "engineVersion": "1.72.0",
     "deployWarning": null
   },
   "liveVerification": {
