@@ -123,7 +123,7 @@
     "favicon.png.ktx2": {"sha256": "3e9a159f0b95e87268ff812340b9044a49e168914cc6bd86682c7b818ad60cc2", "size": 87776},
     "icon.png": {"sha256": "3ca8574f926d2525dc8928918c86f0807877edfdb03c844607c1c14819fecb86", "size": 11883},
     "icon.png.ktx2": {"sha256": "fc639a0a0753f68b1b9420a8cbc66d0632b473c600f26942c921d315848940cb", "size": 87776},
-    "index.html": {"sha256": "9814b850e0ec5590c76becb097f200ab65cf576cabb9c098cafb233bd79587ac", "size": 1787},
+    "index.html": {"sha256": "1607663342b25e788501c1642423c7955aaa96c1459963262367d4f5f281ab5d", "size": 1787},
     "js/lang.js": {"sha256": "2094fc85e47df59efaec83cfe1ff0d17373657ffba87b19cf1fb63453151873a", "size": 787},
     "js/rules/content.js": {"sha256": "1c7514c9ccd5d1fb3a774ecdf1a7ccad939886a8fa4453ea01c0d3c257e2b3a0", "size": 34548},
     "js/rules/engine.js": {"sha256": "cd99075475987d6e537a467860d231a35bea4c01992e85ba5daf9750cc7940f3", "size": 28969},
@@ -181,8 +181,8 @@
     "sfx/ui-toggle.opus": {"sha256": "c996207e7acf540fc7caaba2e8831ba1bfdeeaaa8c7eda2c2279e53dbd116d4b", "size": 11855},
     "sfx/undo-move.opus": {"sha256": "c1db37765a56b63b899aa7727710c5586e5f076da8268209337c21ca08ab06d9", "size": 13395},
     "sfx/win-stinger.opus": {"sha256": "0eaf04395b9726ca5bc324add9a52347886158a8a154b9c6b3e939a34533bf52", "size": 53149},
-    "starhermit.txt": {"sha256": "44aa4728d73fc63e411caf269b0273f99ccfa98a8562f0549aab7515db2efdba", "size": 2191}
+    "starhermit.txt": {"sha256": "451895f6240e20f6d2a59336f9a670eb5abff816b97a2ae1768529ab69408e7d", "size": 2191}
   },
-  "excluded": ["LICENSE.md", "README.md", "assets/localization/common.json", "assets/strings.json", "coverart.png", "favicon.svg", "knownissues.md", "node_modules/", "out/", "package-lock.json", "package.json", "publication.json", "server.js", "sfx/manifest.json", "sfx/manifest.md", "sfx/manifest.txt", "spec.md", "tests/", "todo.md", "tools/", "tsconfig.json"],
+  "excluded": ["LICENSE.md", "README.md", "assets/localization/common.json", "assets/strings.json", "coverart.png", "favicon.svg", "knownissues.md", "node_modules/", "package-lock.json", "package.json", "publication.json", "server.js", "sfx/manifest.json", "sfx/manifest.md", "sfx/manifest.txt", "spec.md", "tests/", "todo.md", "tools/", "tsconfig.json"],
   "format": 1
 }
